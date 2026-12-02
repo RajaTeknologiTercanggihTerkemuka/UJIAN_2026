@@ -343,21 +343,22 @@ body {
 .face-oval {
   width: 40%;
   height: 70%;
-  border: 2.5px dashed rgba(255, 255, 255, 0.65);
+  border: 2.5px dashed rgba(255, 255, 255, 0.78);
   border-radius: 50%;
+  box-shadow: 0 0 0 9999px rgba(10, 16, 26, 0.56);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .face-oval.scanning {
   border-style: solid;
   border-color: #f4c95d;
-  box-shadow: 0 0 0 9999px rgba(10, 16, 26, 0.35);
+  box-shadow: 0 0 0 9999px rgba(10, 16, 26, 0.68);
 }
 
 .face-oval.passed {
   border-style: solid;
   border-color: #4ec689;
-  box-shadow: 0 0 0 9999px rgba(10, 16, 26, 0.28);
+  box-shadow: 0 0 0 9999px rgba(10, 16, 26, 0.5);
 }
 
 .challenge-banner {

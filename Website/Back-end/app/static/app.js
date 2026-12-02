@@ -156,32 +156,109 @@
     }
   }
 
-  function sampleRegionsGray(video) {
-    const w = 128;
-    const h = 96;
-    workCanvas.width = w;
-    workCanvas.height = h;
-    workCtx.drawImage(video, 0, 0, w, h);
-    const full = workCtx.getImageData(0, 0, w, h).data;
-    const toGray = (x0, y0, rw, rh) => {
-      const arr = new Float32Array(rw * rh);
-      let idx = 0;
-      for (let y = y0; y < y0 + rh; y++) {
-        for (let x = x0; x < x0 + rw; x++) {
-          const p = (y * w + x) * 4;
-          arr[idx++] = 0.299 * full[p] + 0.587 * full[p + 1] + 0.114 * full[p + 2];
-        }
-      }
-      return arr;
-    };
+  function computeOvalRoi(scope) {
+    const video = document.getElementById(scope + 'Video');
+    const oval = document.getElementById(scope + 'Oval');
+    const vw = video.videoWidth || 1280;
+    const vh = video.videoHeight || 720;
+    const vRect = video.getBoundingClientRect();
+    const oRect = oval.getBoundingClientRect();
+
+    let ovalCxStage = 0.5;
+    let ovalCyStage = 0.5;
+    let ovalRxStage = 0.20;
+    let ovalRyStage = 0.35;
+    let stageAspect = 16 / 10;
+
+    if (vRect.width > 10 && vRect.height > 10 && oRect.width > 10 && oRect.height > 10) {
+      stageAspect = vRect.width / vRect.height;
+      ovalCxStage = (oRect.left + oRect.width * 0.5 - vRect.left) / vRect.width;
+      ovalCyStage = (oRect.top + oRect.height * 0.5 - vRect.top) / vRect.height;
+      ovalRxStage = (oRect.width * 0.5) / vRect.width;
+      ovalRyStage = (oRect.height * 0.5) / vRect.height;
+    }
+
+    const videoAspect = vw / vh;
+    let visW = 1.0;
+    let visH = 1.0;
+    if (videoAspect > stageAspect) {
+      visW = stageAspect / videoAspect;
+    } else {
+      visH = videoAspect / stageAspect;
+    }
+    const cropX = (1.0 - visW) * 0.5;
+    const cropY = (1.0 - visH) * 0.5;
+
+    // Video preview is horizontally mirrored via CSS transform: scaleX(-1)
+    const cx = Math.min(0.95, Math.max(0.05, 1.0 - (cropX + ovalCxStage * visW)));
+    const cy = Math.min(0.95, Math.max(0.05, cropY + ovalCyStage * visH));
+    const rx = Math.min(0.5, Math.max(0.08, ovalRxStage * visW));
+    const ry = Math.min(0.5, Math.max(0.10, ovalRyStage * visH));
+
+    const sx = Math.max(0, Math.round((cx - rx) * vw));
+    const sy = Math.max(0, Math.round((cy - ry) * vh));
+    const sw = Math.max(16, Math.min(vw - sx, Math.round(rx * 2 * vw)));
+    const sh = Math.max(16, Math.min(vh - sy, Math.round(ry * 2 * vh)));
+
     return {
-      // Upper-middle band inside oval where eyes sit (sensitive to genuine eye blink)
-      eyeBand: toGray(42, 26, 44, 18),
-      // Full face oval (for deliberate head turn / nod)
-      faceOval: toGray(36, 14, 56, 66),
-      // Outer left strip as background camera noise reference
-      bgNoise: toGray(2, 10, 14, 70),
+      cx,
+      cy,
+      rx,
+      ry,
+      sx,
+      sy,
+      sw,
+      sh,
+      vw,
+      vh,
+      str: `${cx.toFixed(4)},${cy.toFixed(4)},${rx.toFixed(4)},${ry.toFixed(4)}`,
     };
+  }
+
+  function extractGrayPatch(data, strideW, x0, y0, rw, rh) {
+    const arr = new Float32Array(rw * rh);
+    let idx = 0;
+    for (let y = y0; y < y0 + rh; y++) {
+      for (let x = x0; x < x0 + rw; x++) {
+        const p = (y * strideW + x) * 4;
+        arr[idx++] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+      }
+    }
+    return arr;
+  }
+
+  function sampleOvalFrame(video, roi) {
+    // 1) Draw ONLY the oval crop to a crisp 120x140 canvas (independent of camera aspect ratio)
+    const ow = 120;
+    const oh = 140;
+    workCanvas.width = ow;
+    workCanvas.height = oh;
+    workCtx.drawImage(video, roi.sx, roi.sy, roi.sw, roi.sh, 0, 0, ow, oh);
+    const ovalData = workCtx.getImageData(0, 0, ow, oh).data;
+
+    // 3 overlapping bilateral eye strips (y: 26..76 of 140 => 19%..54% of oval height)
+    // Covers eyes whether user sits slightly high, centered, or slightly low inside the oval.
+    const eyeStrips = [
+      { left: extractGrayPatch(ovalData, ow, 20, 26, 38, 22), right: extractGrayPatch(ovalData, ow, 62, 26, 38, 22), w: 38, h: 22 },
+      { left: extractGrayPatch(ovalData, ow, 20, 40, 38, 22), right: extractGrayPatch(ovalData, ow, 62, 40, 38, 22), w: 38, h: 22 },
+      { left: extractGrayPatch(ovalData, ow, 20, 54, 38, 22), right: extractGrayPatch(ovalData, ow, 62, 54, 38, 22), w: 38, h: 22 },
+    ];
+    // Lower cheek/chin region inside oval (stays calmer during pure eye blink)
+    const lowerFace = extractGrayPatch(ovalData, ow, 26, 84, 68, 34);
+    // Full interior oval (for deliberate head nod / turn)
+    const faceInterior = extractGrayPatch(ovalData, ow, 16, 16, 88, 108);
+
+    // 2) Thin outer corner strips from full video strictly as sensor-noise & camera-shake reference
+    const bw = 64;
+    const bh = 48;
+    workCanvas.width = bw;
+    workCanvas.height = bh;
+    workCtx.drawImage(video, 0, 0, bw, bh);
+    const fullData = workCtx.getImageData(0, 0, bw, bh).data;
+    const bgLeft = extractGrayPatch(fullData, bw, 1, 6, 8, 36);
+    const bgRight = extractGrayPatch(fullData, bw, bw - 9, 6, 8, 36);
+
+    return { eyeStrips, lowerFace, faceInterior, bgLeft, bgRight };
   }
 
   function meanAbsDiff(a, b) {
@@ -190,64 +267,133 @@
     return sum / a.length;
   }
 
-  function meanVal(a) {
+  function topFracAbsDiff(a, b, frac = 0.14) {
+    const n = a.length;
+    const diffs = new Float32Array(n);
+    for (let i = 0; i < n; i++) diffs[i] = Math.abs(a[i] - b[i]);
+    diffs.sort();
+    const k = Math.max(12, Math.floor(n * frac));
     let sum = 0;
-    for (let i = 0; i < a.length; i++) sum += a[i];
-    return sum / a.length;
+    for (let i = n - k; i < n; i++) sum += diffs[i];
+    return sum / k;
   }
 
-  async function runActiveChallenge(scope) {
+  function verticalEdgeEnergy(patch, w, h) {
+    let sum = 0;
+    let count = 0;
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 0; x < w; x++) {
+        sum += Math.abs(patch[(y + 1) * w + x] - patch[(y - 1) * w + x]);
+        count += 1;
+      }
+    }
+    return count ? sum / count : 0;
+  }
+
+  async function runActiveChallenge(scope, roi) {
     const video = document.getElementById(scope + 'Video');
     const oval = document.getElementById(scope + 'Oval');
     const banner = document.getElementById(scope + 'Banner');
     oval.className = 'face-oval scanning';
-    banner.textContent = 'Tes Liveness (1 detik): Kedipkan mata atau gerakkan kepala...';
+    banner.textContent = 'Menyiapkan liveness... posisikan wajah di dalam oval';
 
-    let prev = sampleRegionsGray(video);
-    const baseEyeMean = meanVal(prev.eyeBand);
-    let eyeSpikeFrames = 0;
-    let eyeReturned = false;
+    // Short warm-up (140ms) to measure ambient webcam sensor noise & absorb click shake
+    let prev = sampleOvalFrame(video, roi);
+    const warmupNoises = [];
+    const baseEdge = prev.eyeStrips.map((s) => (verticalEdgeEnergy(s.left, s.w, s.h) + verticalEdgeEnergy(s.right, s.w, s.h)) * 0.5);
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => setTimeout(r, 45));
+      const cur = sampleOvalFrame(video, roi);
+      const bgTop = (topFracAbsDiff(prev.bgLeft, cur.bgLeft, 0.2) + topFracAbsDiff(prev.bgRight, cur.bgRight, 0.2)) * 0.5;
+      const cheekTop = topFracAbsDiff(prev.lowerFace, cur.lowerFace, 0.15);
+      warmupNoises.push(Math.min(bgTop, cheekTop));
+      prev = cur;
+    }
+    const noiseFloor = Math.max(2.2, Math.min(7.5, warmupNoises.reduce((a, b) => a + b, 0) / warmupNoises.length));
+
+    banner.textContent = 'Kedipkan mata 1× atau anggukkan kepala...';
+
+    let blinkActiveFrames = 0;
+    let blinkRebounded = false;
+    let maxContrastDrop = 0;
     let headMotionFrames = 0;
+    let passMode = '';
     let passed = false;
 
-    const durationMs = 1150;
-    const stepMs = 75;
+    const durationMs = 2600;
+    const stepMs = 45;
     const deadline = performance.now() + durationMs;
 
     while (performance.now() < deadline) {
       await new Promise((r) => setTimeout(r, stepMs));
-      const cur = sampleRegionsGray(video);
-      const bgFloor = Math.max(1.8, meanAbsDiff(prev.bgNoise, cur.bgNoise));
-      const eyeDiff = meanAbsDiff(prev.eyeBand, cur.eyeBand);
-      const faceDiff = meanAbsDiff(prev.faceOval, cur.faceOval);
-      const eyeShift = Math.abs(meanVal(cur.eyeBand) - baseEyeMean);
+      const cur = sampleOvalFrame(video, roi);
 
-      // 1) Localized eye blink detection: eye-band spikes noticeably above noise floor, then changes/returns
-      if (eyeDiff >= Math.max(6.2, bgFloor * 2.6) || eyeShift >= Math.max(4.5, bgFloor * 2.0)) {
-        eyeSpikeFrames += 1;
-      } else if (eyeSpikeFrames >= 1) {
-        eyeReturned = true;
+      const bgMean = (meanAbsDiff(prev.bgLeft, cur.bgLeft) + meanAbsDiff(prev.bgRight, cur.bgRight)) * 0.5;
+      const bgTop = (topFracAbsDiff(prev.bgLeft, cur.bgLeft, 0.2) + topFracAbsDiff(prev.bgRight, cur.bgRight, 0.2)) * 0.5;
+      const cheekTop = topFracAbsDiff(prev.lowerFace, cur.lowerFace, 0.15);
+      const ovalMean = meanAbsDiff(prev.faceInterior, cur.faceInterior);
+
+      // Evaluate bilateral eye motion (BOTH eyes must change simultaneously for a genuine blink)
+      let bestBilateralPeak = 0;
+      let bestDropRatio = 0;
+      for (let i = 0; i < cur.eyeStrips.length; i++) {
+        const pStrip = prev.eyeStrips[i];
+        const cStrip = cur.eyeStrips[i];
+        const leftPeak = topFracAbsDiff(pStrip.left, cStrip.left, 0.14);
+        const rightPeak = topFracAbsDiff(pStrip.right, cStrip.right, 0.14);
+        const bilateral = Math.min(leftPeak, rightPeak);
+        if (bilateral > bestBilateralPeak) bestBilateralPeak = bilateral;
+
+        const curEdge = (verticalEdgeEnergy(cStrip.left, cStrip.w, cStrip.h) + verticalEdgeEnergy(cStrip.right, cStrip.w, cStrip.h)) * 0.5;
+        if (baseEdge[i] > 4.0) {
+          const drop = (baseEdge[i] - curEdge) / baseEdge[i];
+          if (drop > bestDropRatio) bestDropRatio = drop;
+        }
+      }
+      if (bestDropRatio > maxContrastDrop) maxContrastDrop = bestDropRatio;
+
+      // Reject whole-frame camera shake / photo waving where outer background jumps as much as the eyes
+      const isGlobalShake = bgTop > Math.max(8.0, bestBilateralPeak * 0.68);
+
+      // 1) Pure Eye Blink detector (works even while keeping head completely still!)
+      const eyeThreshold = Math.max(6.8, noiseFloor * 2.1);
+      const localizedToEyes = bestBilateralPeak >= Math.max(cheekTop * 1.25, noiseFloor * 2.0);
+      if (!isGlobalShake && bestBilateralPeak >= eyeThreshold && localizedToEyes) {
+        blinkActiveFrames += 1;
+      } else if (blinkActiveFrames >= 1 && bestBilateralPeak < eyeThreshold * 0.8) {
+        blinkRebounded = true;
       }
 
-      // 2) Deliberate head movement (must exceed stricter threshold across >=3 frames so tiny tremor won't pass)
-      if (faceDiff >= Math.max(8.8, bgFloor * 2.8)) {
+      // 2) Deliberate Head Movement inside oval (background remains relatively calmer)
+      const bgFloor = Math.max(1.8, bgMean);
+      if (ovalMean >= Math.max(7.2, bgFloor * 2.3) && ovalMean >= bgFloor * 1.65) {
         headMotionFrames += 1;
       }
 
       prev = cur;
-      if ((eyeSpikeFrames >= 2 && eyeReturned) || eyeSpikeFrames >= 3 || headMotionFrames >= 3) {
+      if (blinkActiveFrames >= 2 || (blinkActiveFrames >= 1 && blinkRebounded && maxContrastDrop >= 0.08)) {
         passed = true;
+        passMode = 'blink';
+        break;
+      }
+      if (headMotionFrames >= 3) {
+        passed = true;
+        passMode = 'motion';
         break;
       }
     }
 
     if (passed) {
       oval.className = 'face-oval passed';
-      banner.textContent = 'Liveness terdeteksi! Tahan wajah lurus sejenak...';
-      await new Promise((r) => setTimeout(r, 320));
+      banner.textContent =
+        passMode === 'blink'
+          ? 'Kedipan mata terdeteksi! Tahan wajah lurus sejenak...'
+          : 'Gerakan kepala terdeteksi! Tahan wajah lurus sejenak...';
+      // Wait 350ms so eyes reopen cleanly before snapping capture frame
+      await new Promise((r) => setTimeout(r, 350));
     } else {
       oval.className = 'face-oval';
-      banner.textContent = 'Memeriksa keberadaan wajah di kamera...';
+      banner.textContent = 'Memeriksa keberadaan wajah di dalam oval...';
     }
     oval.className = 'face-oval';
     return passed;
@@ -302,21 +448,23 @@
     const isReg = scope === 'reg';
     state.busy = true;
     try {
+      const roi = computeOvalRoi(scope);
       const challengeOn = document.getElementById(scope + 'ChallengeToggle').checked;
       let activePassed = true;
       if (challengeOn) {
-        activePassed = await runActiveChallenge(scope);
+        activePassed = await runActiveChallenge(scope, roi);
       }
 
-      // Always capture and send to server so MTCNN checks face presence FIRST
-      // (empty camera -> "Wajah tidak terdeteksi", static face photo -> REJECTED_SPOOF).
+      // Always capture unmasked frame + exact oval ROI so MTCNN ignores faces in the darkened
+      // outer area while Passive PAD (MiniFASNetV2 2.7x) still sees natural unaltered background.
       const imageBlob = await captureFrameBlob(video);
-      showResult(scope, 'MEMPROSES', 'Menjalankan deteksi wajah MTCNN, Anti-Spoofing PAD, dan pencocokan embedding...', '');
+      showResult(scope, 'MEMPROSES', 'Menjalankan deteksi wajah MTCNN (area oval), Anti-Spoofing PAD, dan pencocokan embedding...', '');
 
       const form = new FormData();
       form.append('nim', fields.nim);
       form.append('full_name', fields.name);
       form.append('active_liveness_passed', activePassed ? 'true' : 'false');
+      form.append('roi_ellipse', roi.str);
       form.append('image', imageBlob, 'capture.jpg');
 
       const url = isReg ? '/api/registration/register' : '/api/verification/verify';

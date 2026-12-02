@@ -20,6 +20,7 @@ async def register_self_with_antijoki(
     full_name: str = Form(...),
     exam_year: int = Form(2026),
     active_liveness_passed: bool = Form(True),
+    roi_ellipse: str | None = Form(None),
     image: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
@@ -42,6 +43,7 @@ async def register_self_with_antijoki(
             image_bytes=payload,
             request_id=request_id,
             active_liveness_passed=active_liveness_passed,
+            roi_ellipse=roi_ellipse,
         )
         return {
             'request_id': request_id,

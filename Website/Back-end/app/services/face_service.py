@@ -13,6 +13,22 @@ def validate_nim_format(nim: str) -> str:
     if not NIM_PATTERN.match(clean):
         raise HTTPException(status_code=422, detail='NIM harus terdiri dari 8 hingga 9 digit angka (contoh: 04221001).')
     return clean
+
+
+def parse_roi_ellipse(raw: str | None) -> tuple[float, float, float, float] | None:
+    """Parse optional normalized oval ROI 'cx,cy,rx,ry' sent by webcam UI."""
+    if not raw or not raw.strip():
+        return None
+    parts = [p.strip() for p in raw.split(',')]
+    if len(parts) != 4:
+        return None
+    try:
+        cx, cy, rx, ry = (float(p) for p in parts)
+    except ValueError:
+        return None
+    if not (0.0 <= cx <= 1.0 and 0.0 <= cy <= 1.0 and 0.05 <= rx <= 1.0 and 0.05 <= ry <= 1.0):
+        return None
+    return (cx, cy, rx, ry)
 from fastapi import HTTPException
 from app.models import User, FaceTemplate, VerificationEvent, DuplicateIdentityAlert
 from app.services.vector_search import VectorSearchIndex
@@ -97,6 +113,7 @@ def register_participant(
     image_bytes: bytes,
     request_id: str,
     active_liveness_passed: bool = True,
+    roi_ellipse: str | None = None,
 ) -> dict:
     """Self-registration with MTCNN single-face gate, Active+PAD anti-spoofing, and 1:N Anti-Joki search."""
     started = time.perf_counter()
@@ -132,8 +149,9 @@ def register_participant(
             'message': 'Akun ini sedang ditandai/tidak aktif. Hubungi panitia untuk verifikasi manual.',
         }
 
+    parsed_roi = parse_roi_ellipse(roi_ellipse)
     try:
-        result = engine.embed_image_bytes(image_bytes)
+        result = engine.embed_image_bytes(image_bytes, roi_ellipse=parsed_roi)
     except Exception as exc:
         reason = getattr(exc, 'code', 'face_processing_error')
         elapsed = (time.perf_counter() - started) * 1000.0
@@ -358,6 +376,7 @@ def verify_one_to_one(
     request_id: str,
     full_name: str | None = None,
     active_liveness_passed: bool = True,
+    roi_ellipse: str | None = None,
 ) -> dict:
     started = time.perf_counter()
     cfg = engine.config
@@ -397,8 +416,9 @@ def verify_one_to_one(
     template = get_current_template(db, user, cfg.model_version, cfg.preprocessing_version)
     if not template:
         raise HTTPException(status_code=409, detail='Template wajah belum tersedia untuk versi model/preprocessing aktif.')
+    parsed_roi = parse_roi_ellipse(roi_ellipse)
     try:
-        result = engine.embed_image_bytes(image_bytes)
+        result = engine.embed_image_bytes(image_bytes, roi_ellipse=parsed_roi)
     except Exception as exc:
         reason = getattr(exc, 'code', 'face_processing_error')
         elapsed = (time.perf_counter() - started) * 1000.0

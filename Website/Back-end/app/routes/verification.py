@@ -14,6 +14,7 @@ async def verify_claimed_identity(
     nim: str = Form(...),
     full_name: str = Form(''),
     active_liveness_passed: bool = Form(True),
+    roi_ellipse: str | None = Form(None),
     image: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
@@ -27,7 +28,9 @@ async def verify_claimed_identity(
     try:
         detailed = verify_one_to_one(
             db, request.app.state.face_engine, request.app.state.antispoof,
-            nim, payload, request_id, full_name=full_name, active_liveness_passed=active_liveness_passed,
+            nim, payload, request_id, full_name=full_name,
+            active_liveness_passed=active_liveness_passed,
+            roi_ellipse=roi_ellipse,
         )
         # Do not reveal similarity, threshold, PAD score, model version, or detailed
         # diagnostics in the participant-facing response.

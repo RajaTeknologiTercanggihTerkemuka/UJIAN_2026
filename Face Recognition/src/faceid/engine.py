@@ -25,14 +25,18 @@ class FaceEngine:
         )
 
     @torch.inference_mode()
-    def embed_image_bytes(self, image_bytes: bytes) -> dict:
+    def embed_image_bytes(
+        self,
+        image_bytes: bytes,
+        roi_ellipse: tuple[float, float, float, float] | None = None,
+    ) -> dict:
         image = self.detector.decode_image(image_bytes)
         # Keep original RGB frame in memory only. PAD uses it with the same face box;
         # it is not returned to the client or persisted in the database.
         original_rgb = np.asarray(image, dtype=np.uint8).copy()
 
         t0 = time.perf_counter()
-        face = self.detector.detect_one(image)
+        face = self.detector.detect_one(image, roi_ellipse=roi_ellipse)
         detection_ms = (time.perf_counter() - t0) * 1000.0
 
         quality = assess_face_quality(face.tensor)

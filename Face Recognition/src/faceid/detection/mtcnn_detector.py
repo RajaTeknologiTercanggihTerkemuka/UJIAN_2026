@@ -53,19 +53,71 @@ class MTCNNDetector:
         except Exception as exc:
             raise FaceInputError("invalid_image", "File tidak dapat dibaca sebagai gambar.") from exc
 
+    @staticmethod
+    def _is_inside_ellipse(
+        box: np.ndarray,
+        image_width: int,
+        image_height: int,
+        roi_ellipse: tuple[float, float, float, float],
+    ) -> bool:
+        cx, cy, rx, ry = roi_ellipse
+        fx = float((box[0] + box[2]) * 0.5) / max(1.0, float(image_width))
+        fy = float((box[1] + box[3]) * 0.5) / max(1.0, float(image_height))
+        norm_dist = ((fx - cx) / rx) ** 2 + ((fy - cy) / ry) ** 2
+        return norm_dist <= 1.0
+
     @torch.inference_mode()
-    def detect_one(self, image: Image.Image) -> DetectedFace:
+    def detect_one(
+        self,
+        image: Image.Image,
+        roi_ellipse: tuple[float, float, float, float] | None = None,
+    ) -> DetectedFace:
         boxes, probs, points = self.mtcnn.detect(image, landmarks=True)
         if boxes is None or len(boxes) == 0:
             raise FaceInputError("no_face", "Wajah tidak terdeteksi. Atur posisi wajah dan coba lagi.", {"face_count": 0})
-        if len(boxes) != 1:
-            raise FaceInputError("multiple_faces", "Pastikan hanya satu wajah terlihat di kamera.", {"face_count": int(len(boxes))})
 
-        box = np.asarray(boxes[0], dtype=np.float32)
-        prob = float(np.asarray(probs).reshape(-1)[0])
+        probs_arr = np.asarray(probs, dtype=np.float32).reshape(-1)
+        indices = list(range(len(boxes)))
+        ignored_outside = 0
+
+        if roi_ellipse is not None:
+            inside_indices = [
+                idx
+                for idx in indices
+                if self._is_inside_ellipse(np.asarray(boxes[idx], dtype=np.float32), image.width, image.height, roi_ellipse)
+            ]
+            ignored_outside = len(indices) - len(inside_indices)
+            indices = inside_indices
+
+        if len(indices) == 0:
+            msg = (
+                "Wajah tidak terdeteksi di dalam bingkai oval. Posisikan wajah Anda di tengah bingkai."
+                if roi_ellipse is not None
+                else "Wajah tidak terdeteksi. Atur posisi wajah dan coba lagi."
+            )
+            raise FaceInputError(
+                "no_face",
+                msg,
+                {"face_count": 0, "ignored_outside_oval": ignored_outside},
+            )
+        if len(indices) != 1:
+            msg = (
+                "Pastikan hanya satu wajah berada di dalam bingkai oval."
+                if roi_ellipse is not None
+                else "Pastikan hanya satu wajah terlihat di kamera."
+            )
+            raise FaceInputError(
+                "multiple_faces",
+                msg,
+                {"face_count": int(len(indices)), "ignored_outside_oval": ignored_outside},
+            )
+
+        selected = indices[0]
+        box = np.asarray(boxes[selected], dtype=np.float32)
+        prob = float(probs_arr[selected])
         landmark_list = None
-        if points is not None and len(points) > 0:
-            landmark_list = np.asarray(points[0], dtype=float).tolist()
+        if points is not None and len(points) > selected:
+            landmark_list = np.asarray(points[selected], dtype=float).tolist()
 
         # Reuse the already detected bounding box; this avoids selecting a different face.
         crop = self.mtcnn.extract(image, np.asarray([box]), save_path=None)
