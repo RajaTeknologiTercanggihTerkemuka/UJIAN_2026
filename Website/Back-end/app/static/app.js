@@ -30,7 +30,8 @@
       const d = await r.json();
       if (d.model_ready) {
         dot.className = 'health-dot ok';
-        txt.textContent = `Model siap (${d.model_version})`;
+        const rt = d.runtime_backend ? ` • ${d.runtime_backend === 'onnxruntime' ? 'ONNX' : d.runtime_backend}` : '';
+        txt.textContent = `Model siap (${d.model_version}${rt})`;
       } else {
         dot.className = 'health-dot err';
         txt.textContent = 'Model belum siap: ' + (d.startup_error || 'cek .env');
@@ -626,7 +627,11 @@
   }
 
   function renderMLOps(mlops, stats) {
-    // 1. Drift Monitor (without retraining policy note box)
+    const am = mlops.active_model || {};
+    const activeShort = am.short_name || (stats.model.model_version === 'imsfd_facenet_v2_1' ? 'Model V2.1' : 'Model Aktif');
+    const isV21 = Boolean(am.is_v2_1 || (stats.model.model_version || '').includes('v2_1'));
+
+    // 1. Drift Monitor (dynamic active model version)
     const dm = mlops.drift_monitor || {};
     const dStatus = dm.status || 'HEALTHY';
     const dBadge = document.getElementById('driftBadge');
@@ -643,10 +648,10 @@
     bar.className = 'drift-status-bar ' + dStatus;
     document.getElementById('driftHeadline').textContent =
       dStatus === 'HEALTHY'
-        ? 'Model V1 Beroperasi Normal & Stabil'
+        ? `${activeShort} Beroperasi Normal & Stabil`
         : dStatus === 'DRIFT_WARNING'
-        ? 'Peringatan Pergeseran Performa — Evaluasi Operator Disarankan'
-        : 'Degradasi Performa Terdeteksi — Perlu Evaluasi Model V2';
+        ? `Peringatan Pergeseran Performa (${activeShort}) — Evaluasi Operator Disarankan`
+        : `Degradasi Performa Terdeteksi (${activeShort}) — Perlu Evaluasi & Retraining`;
     document.getElementById('driftWindow').textContent = `Window: ${dm.window_events || 0} event terakhir`;
 
     document.getElementById('driftKvGrid').innerHTML = [
@@ -662,12 +667,16 @@
 
     document.getElementById('driftReasons').innerHTML = (dm.reasons || []).map((r) => `<li>${esc(r)}</li>`).join('');
 
-    // 2. MLflow, Model V1, PAD & DVC
+    // 2. MLflow, Active Model Evaluation, PAD & DVC
+    const cardTitle = document.getElementById('mlopsCardTitle');
+    if (cardTitle) cardTitle.textContent = `Integrasi MLflow, Evaluasi ${activeShort} & DVC`;
+
     const mlf = mlops.mlflow || {};
     const mlfBadge = document.getElementById('mlflowStatusBadge');
     mlfBadge.className = 'badge ' + (mlf.online ? 'badge-green' : 'badge-amber');
     mlfBadge.textContent = mlf.online ? 'MLflow: ONLINE' : 'MLflow: OFFLINE (Artefak Lokal Aktif)';
-    if (mlf.public_url || mlf.tracking_uri) document.getElementById('mlflowLink').href = mlf.public_url || mlf.tracking_uri;
+    const mlflowHref = mlf.run_url || mlf.public_url || mlf.tracking_uri;
+    if (mlflowHref) document.getElementById('mlflowLink').href = mlflowHref;
 
     const tm = mlops.verification_test_metrics || {};
     const ft = mlops.face_threshold_calibration || {};
@@ -676,38 +685,80 @@
     const audit = mlops.audit_summary || {};
 
     const modelDisplayName =
-      stats.model.model_version === 'imsfd_partial_ft_v1'
+      am.display_name ||
+      (stats.model.model_version === 'imsfd_partial_ft_v1'
         ? 'InceptionResNetV1_Partial_Fine-Tuning_IMSFD_(512-ArcFace)'
-        : `${stats.model.model_version || '—'} (512-ArcFace)`;
+        : `${stats.model.model_version || '—'} (512-ArcFace)`);
 
-    document.getElementById('mlopsSummaryGrid').innerHTML = [
-      ['Model Aktif', modelDisplayName],
-      ['Test Accuracy / ROC-AUC (IMSFD)', `${fmtPct(tm.test_accuracy, 2)} / ${fmtPct(tm.test_ROC_AUC, 2)}`],
-      ['Test FAR / FRR (26.460 pasang)', `${fmtPct(tm.test_FAR, 2)} / ${fmtPct(tm.test_FRR, 2)}`],
-      ['Kalibrasi MTCNN (1:1 / 1:N)', `${fmtNum(ft.threshold, 4)} (EER ${fmtPct(ft.eer_estimate, 2)}) / ${fmtNum(stats.model.dedup_threshold, 2)}`],
-      ['Sistem PAD (Anti-Spoofing)', `MiniFASNetV2 • Th ${fmtNum(pt.threshold, 4)} • Test ROC-AUC ${fmtPct(ptTest.ROC_AUC, 2)}`],
-      ['PAD BPCER / APCER (389 uji)', `BPCER ${fmtPct(ptTest.BPCER, 2)} • APCER ${fmtPct(ptTest.APCER, 2)}`],
-    ]
+    const summaryRows = isV21
+      ? [
+          ['Model Aktif', modelDisplayName],
+          [
+            'Test 1:1 Acc / ROC-AUC (IMSFD_Clean)',
+            `${fmtPct(tm.test_accuracy, 2)} / ${fmtPct(tm.test_ROC_AUC, 2)} • EER ${fmtPct(tm.test_EER, 2)}`,
+          ],
+          [
+            'Evaluasi Open-Set (DIR@R1 / Overall)',
+            `${fmtPct(tm.test_openset_dir_rank1, 2)} / ${fmtPct(tm.test_openset_overall_acc, 2)} (Unk Reject ${fmtPct(tm.test_openset_unknown_rejection_rate, 2)})`,
+          ],
+          [
+            'Kalibrasi 1:1 / 1:N (SquarePad)',
+            `${fmtNum(stats.model.verify_threshold ?? ft.threshold, 4)} (Val EER ${fmtPct(ft.eer_estimate, 2)}) / ${fmtNum(stats.model.dedup_threshold, 2)}`,
+          ],
+          ['Sistem PAD (Anti-Spoofing)', `MiniFASNetV2 • Th ${fmtNum(pt.threshold, 4)} • Test ROC-AUC ${fmtPct(ptTest.ROC_AUC, 2)}`],
+          ['PAD BPCER / APCER (389 uji)', `BPCER ${fmtPct(ptTest.BPCER, 2)} • APCER ${fmtPct(ptTest.APCER, 2)}`],
+        ]
+      : [
+          ['Model Aktif', modelDisplayName],
+          ['Test Accuracy / ROC-AUC (IMSFD)', `${fmtPct(tm.test_accuracy, 2)} / ${fmtPct(tm.test_ROC_AUC, 2)}`],
+          ['Test FAR / FRR (26.460 pasang)', `${fmtPct(tm.test_FAR, 2)} / ${fmtPct(tm.test_FRR, 2)}`],
+          ['Kalibrasi MTCNN (1:1 / 1:N)', `${fmtNum(ft.threshold, 4)} (EER ${fmtPct(ft.eer_estimate, 2)}) / ${fmtNum(stats.model.dedup_threshold, 2)}`],
+          ['Sistem PAD (Anti-Spoofing)', `MiniFASNetV2 • Th ${fmtNum(pt.threshold, 4)} • Test ROC-AUC ${fmtPct(ptTest.ROC_AUC, 2)}`],
+          ['PAD BPCER / APCER (389 uji)', `BPCER ${fmtPct(ptTest.BPCER, 2)} • APCER ${fmtPct(ptTest.APCER, 2)}`],
+        ];
+
+    document.getElementById('mlopsSummaryGrid').innerHTML = summaryRows
       .map(([k, v]) => `<div class="kv-item"><span>${esc(k)}</span><b>${esc(v)}</b></div>`)
       .join('');
 
     const hist = mlops.training_history || [];
+    const chartTitle = document.getElementById('epochChartTitle');
+    if (chartTitle) {
+      chartTitle.textContent = isV21
+        ? `Kurva Val Accuracy 1:1 (Epoch 1–${hist.length || 13}, IMSFD_Clean V2.1 • Best Epoch ${tm.best_epoch || 6})`
+        : `Kurva Val ArcFace Top-1 (Epoch 1–${hist.length || 15}, IMSFD Partial Fine-Tuning V1)`;
+    }
     document.getElementById('epochChart').innerHTML = hist
       .map((ep) => {
-        const pct = Math.max(8, Math.min(100, Math.round((ep.val_top1 - 0.9) * 1000)));
-        return `<div class="epoch-bar-wrap" title="Epoch ${ep.epoch}: Val Top-1 ${(ep.val_top1 * 100).toFixed(2)}% | Loss ${ep.val_loss}">
-          <div class="epoch-bar" style="height:${pct}%"></div>
+        const valScore = isV21 ? (ep.val_accuracy ?? ep.val_top1 ?? 0.95) : (ep.val_top1 ?? 0.9);
+        const pct = isV21
+          ? Math.max(12, Math.min(100, Math.round((valScore - 0.93) * 1800)))
+          : Math.max(8, Math.min(100, Math.round((valScore - 0.9) * 1000)));
+        const tip = isV21
+          ? `Epoch ${ep.epoch}: Val Acc ${(valScore * 100).toFixed(2)}% | Val EER ${((ep.val_eer || 0) * 100).toFixed(2)}% | ROC-AUC ${((ep.val_roc_auc || 0) * 100).toFixed(2)}%`
+          : `Epoch ${ep.epoch}: Val Top-1 ${(valScore * 100).toFixed(2)}% | Loss ${ep.val_loss}`;
+        const bestStyle = isV21 && ep.epoch === (tm.best_epoch || 6) ? 'background:#24528a;' : '';
+        return `<div class="epoch-bar-wrap" title="${esc(tip)}">
+          <div class="epoch-bar" style="height:${pct}%;${bestStyle}"></div>
           <span class="epoch-lbl">${ep.epoch}</span>
         </div>`;
       })
       .join('');
 
     const dvcLines = (mlops.dvc_datasets || [])
-      .map((d) => `${d.path}: ${Number(d.nfiles || 0).toLocaleString('id-ID')} file (${((d.size_bytes || 0) / (1024 ** 3)).toFixed(2)} GB)`)
+      .map((d) => {
+        const cnt = Number(d.nfiles || 0).toLocaleString('id-ID');
+        if (!d.tracked) return `${d.path}: ${cnt} foto (siap dvc add)`;
+        const gb = d.size_bytes ? ` (${(d.size_bytes / (1024 ** 3)).toFixed(2)} GB)` : '';
+        return `${d.path}: ${cnt} file${gb}`;
+      })
       .join(' • ');
+    const dsName = audit.dataset_name || (isV21 ? 'IMSFD_Clean' : 'IMSFD');
+    const runShort = (mlf.run_id || mlf.imported_run_id || '').slice(0, 12);
     document.getElementById('dvcBox').innerHTML =
-      `<strong>Dataset &amp; DVC Versioning:</strong> IMSFD Audit ${Number(audit.valid_images || 0).toLocaleString('id-ID')} gambar (${audit.unique_identities || 68} identitas, 0 korup). ` +
-      `DVC Snapshot: ${esc(dvcLines || 'Belum ada')}. MLflow Experiment: <code>${esc(mlf.experiment_name)}</code>.`;
+      `<strong>Dataset &amp; DVC Versioning:</strong> ${esc(dsName)} ${Number(audit.valid_images || 0).toLocaleString('id-ID')} foto (${audit.unique_identities || 68} NIM, ${audit.corrupt_images ?? 0} korup). ` +
+      `DVC: ${esc(dvcLines || 'Belum ada')}. ` +
+      `MLflow: <code>${esc(mlf.experiment_name)}</code> (Run <code>${esc(runShort || '—')}</code>).`;
   }
 
   function renderAlerts(alerts) {

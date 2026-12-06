@@ -14,10 +14,12 @@ def _sql_str(val: str) -> str:
 
 
 def main() -> int:
-    load_dotenv(PROJECT_ROOT / ".env", override=False)
+    load_dotenv(PROJECT_ROOT / ".env", override=True)
     db_url = os.getenv("DATABASE_URL", "").strip()
     if not db_url:
         raise SystemExit("[ERROR] DATABASE_URL tidak ditemukan pada .env")
+    active_model_ver = os.getenv("FACE_MODEL_VERSION", "imsfd_facenet_v2_1").strip()
+    active_prep_ver = os.getenv("FACE_PREPROCESSING_VERSION", "mtcnn_squarepad127_resize160_fixedstd_v2_1").strip()
 
     eng = create_engine(db_url, pool_pre_ping=True)
     with eng.connect() as conn:
@@ -30,19 +32,27 @@ def main() -> int:
                 JOIN face_templates ft ON ft.user_id = u.id
                 WHERE ft.is_active = TRUE
                   AND ft.source_type = 'demo_seed_reference'
+                  AND ft.model_version = :mv
+                  AND ft.preprocessing_version = :pv
                 ORDER BY u.nim ASC
                 """
-            )
+            ),
+            {"mv": active_model_ver, "pv": active_prep_ver},
         ).fetchall()
 
     if not rows:
-        raise SystemExit("[ERROR] Tidak ada akun demo (source_type='demo_seed_reference') ditemukan di PostgreSQL.")
+        raise SystemExit(
+            f"[ERROR] Tidak ada akun demo aktif (model_version={active_model_ver}, source_type='demo_seed_reference') di PostgreSQL."
+        )
 
     lines = [
-        "-- Seed 10 akun demo (04221001..04221010) beserta 512-d face embeddings untuk VPS.",
+        f"-- Seed {len(rows)} akun demo (04221001..04221010) beserta 512-d face embeddings ({active_model_ver}) untuk VPS.",
+        "-- Non-destruktif: menonaktifkan template versi lama (is_active=FALSE) tanpa menghapus baris V1 agar rollback tetap siap.",
         "-- Jalankan di VPS setelah container db & web menyala:",
         "--   docker compose exec -T db psql -U face_app_user -d face_registration < deploy/demo_seed.sql",
         "BEGIN;",
+        "",
+        f"UPDATE face_templates SET is_active = FALSE WHERE is_active = TRUE AND (model_version <> {_sql_str(active_model_ver)} OR preprocessing_version <> {_sql_str(active_prep_ver)});",
         "",
     ]
 

@@ -1,0 +1,74 @@
+{
+  "model_version": "v2_1",
+  "backbone": "InceptionResnetV1 (VGGFace2 partial fine-tuned with ArcFace)",
+  "best_epoch": 6,
+  "mlflow_run_id": "a4262f4d009b49ac94f7f64f16fbd7c1",
+  "locked_threshold_from_val": 0.3657081425189972,
+  "preprocessing": {
+    "exif_transpose": true,
+    "color_mode": "RGB",
+    "padding": "SquarePad fill=(127,127,127)",
+    "resize": [
+      160,
+      160
+    ],
+    "normalization": "(pixel_0_255 - 127.5) / 128.0",
+    "embedding_norm": "L2"
+  },
+  "export_files": {
+    "pth": "imsfd_facenet_v2_1_backbone.pth",
+    "onnx": "imsfd_facenet_v2_1_backbone.onnx",
+    "onnx_max_abs_diff": 7.171183824539185e-08
+  },
+  "openset_test_protocol": {
+    "known_gallery_nims_7": [
+      "13020220050",
+      "13020220068",
+      "13020220081",
+      "13020220155",
+      "13020220173",
+      "13020220175",
+      "13020220195"
+    ],
+    "unknown_probe_nims_3": [
+      "13020220216",
+      "13020220314",
+      "13020220321"
+    ]
+  },
+  "test_metrics": {
+    "test_threshold_used": 0.3657081425189972,
+    "test_tp": 2924,
+    "test_tn": 2881,
+    "test_fp": 119,
+    "test_fn": 76,
+    "test_accuracy": 0.9675,
+    "test_precision": 0.9608938547486033,
+    "test_recall": 0.9746666666666667,
+    "test_specificity": 0.9603333333333334,
+    "test_f1_score": 0.9677312593082905,
+    "test_far": 0.03966666666666667,
+    "test_frr": 0.025333333333333333,
+    "test_eer": 0.031000000000000014,
+    "test_roc_auc": 0.9942737777777778,
+    "test_pr_auc": 0.9956911382289826,
+    "test_tar_at_far_1e-2": 0.9443333333333334,
+    "test_tar_at_far_1e-3": 0.852,
+    "test_genuine_mean_sim": 0.730133056640625,
+    "test_impostor_mean_sim": 0.01169971376657486,
+    "test_sim_margin": 0.7184333428740501,
+    "test_rank1_acc": 0.9985141158989599,
+    "test_rank5_acc": 0.9985141158989599,
+    "test_macro_precision_1n": 0.996875,
+    "test_macro_recall_1n": 0.998076923076923,
+    "test_macro_f1_1n": 0.9974418246262907,
+    "test_openset_dir_rank1": 0.9977272727272727,
+    "test_openset_unknown_rejection_rate": 0.8369098712446352,
+    "test_openset_unknown_far": 0.16309012875536477,
+    "test_openset_overall_acc": 0.9420505200594353,
+    "inference_latency_pth_ms": 151.44053130000734,
+    "inference_latency_onnx_ms": 83.71227373330233,
+    "model_size_pth_mb": 89.9374189376831,
+    "model_size_onnx_mb": 89.60654163360596
+  }
+}

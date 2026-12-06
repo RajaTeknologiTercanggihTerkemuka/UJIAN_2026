@@ -1,14 +1,14 @@
-name: CI/CD — Test & Deploy to Hostinger VPS
+name: CI/CD — Verify V2.1 ONNX & Deploy to Hostinger VPS
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
     branches: [main]
 
 jobs:
-  ci-verify:
-    name: CI — Syntax & Packaging Check
+  ci:
+    name: CI — Syntax, Preprocessing & Metadata V2.1 Verification
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -19,20 +19,39 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Compile-check Backend & FaceID Python modules
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install lightweight CI unit-test dependencies
+        run: pip install --no-cache-dir numpy pillow
+
+      - name: Compile-check Python backend & FaceID modules
         run: |
-          python -m compileall -q "Website/Back-end/app" "Face Recognition/src/faceid"
+          python -m compileall -q "Website/Back-end/app" "Face Recognition/src/faceid" "deploy/seed_mlflow_vps.py" "deploy/export_demo_seed.py"
+
+      - name: Syntax-check Frontend JavaScript (app.js)
+        run: node --check "Website/Back-end/app/static/app.js"
+
+      - name: Run V2.1 preprocessing, config & metadata unit tests (no .onnx required)
+        run: python "Face Recognition/tests/test_v2_1_ci.py"
+
+      - name: Verify Docker & migration packaging files
+        run: |
           test -f Dockerfile
           test -f docker-compose.yml
           test -f Requirement/requirements-vps.txt
+          test -f "Website/Back-end/sql/migrations/004_v2_1_partial_hnsw.sql"
+          grep -q "onnxruntime" Requirement/requirements-vps.txt
 
-  cd-deploy-vps:
-    name: CD — Deploy Docker Stack to Hostinger VPS
-    needs: ci-verify
+  deploy:
+    name: CD — Deploy Model V2.1 (ONNX) to Hostinger VPS
+    needs: ci
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy via SSH (skipped if VPS_HOST secret is not set)
+      - name: Deploy via SSH (skipped if VPS secrets are not configured)
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -49,10 +68,26 @@ jobs:
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
           APP_DIR="${VPS_APP_DIR:-~/ta-v2-face}"
           ssh -i ~/.ssh/id_deploy "${VPS_USER}@${VPS_HOST}" "
-            set -e
+            set -euo pipefail
             cd ${APP_DIR}
+            ONNX_FILE='Face Recognition/artifacts/exported_models/imsfd_facenet_v2_1/imsfd_facenet_v2_1_backbone.onnx'
+            if [ ! -f \"\$ONNX_FILE\" ]; then
+              echo \"[ABORT] Model V2.1 ONNX belum ditemukan di VPS: \$ONNX_FILE\" >&2
+              echo 'Upload via scp terlebih dahulu sebelum merge ke main!' >&2
+              exit 1
+            fi
             git pull origin main
-            docker compose up -d --build
-            sleep 6
-            curl -fsS http://127.0.0.1:8010/api/health
+            docker compose up -d --build web
+            echo '[CD] Menunggu container web siap...'
+            for i in \$(seq 1 25); do
+              if curl -fsS http://127.0.0.1:8010/api/health >/tmp/health.json 2>/dev/null; then
+                break
+              fi
+              sleep 2
+            done
+            HEALTH=\$(curl -fsS https://ujian.153.92.5.145.sslip.io/api/health || curl -fsS http://127.0.0.1:8010/api/health)
+            echo \"[CD] Health response: \$HEALTH\"
+            echo \"\$HEALTH\" | grep -q '\"model_ready\":true'
+            echo \"\$HEALTH\" | grep -q '\"runtime_backend\":\"onnxruntime\"'
+            echo '[CD] Deploy V2.1 ONNX berhasil & terverifikasi!'
           "

@@ -20,28 +20,34 @@ venv/
 .DS_Store
 Thumbs.db
 
-# Private biometric data; keep only README placeholders
+# Private biometric data; keep only README placeholders and .dvc pointers
 Dataset/raw/*/**
 !Dataset/raw/**/README.md
+!Dataset/raw/*.dvc
 Dataset/processed/*/**
 !Dataset/processed/**/README.md
+!Dataset/processed/*.dvc
 Dataset/metadata/**
 !Dataset/metadata/**/README.md
 Dataset/legacy/**
 !Dataset/legacy/**/README.md
 
-# Large model and biometric artifacts
+# Large model, archive, and biometric artifacts
 *.pth
 *.pt
 *.ckpt
 *.onnx
 *.engine
+*.zip
 Face Recognition/artifacts/**
 !Face Recognition/artifacts/exported_models/
 !Face Recognition/artifacts/exported_models/imsfd_partial_ft_v1/
 !Face Recognition/artifacts/exported_models/imsfd_partial_ft_v1/model_metadata.json
+!Face Recognition/artifacts/exported_models/imsfd_facenet_v2_1/
+!Face Recognition/artifacts/exported_models/imsfd_facenet_v2_1/model_metadata.json
 !Face Recognition/artifacts/thresholds/
 !Face Recognition/artifacts/thresholds/threshold_v1.json
+!Face Recognition/artifacts/thresholds/threshold_v2_1.json
 !Face Recognition/artifacts/thresholds/pad_threshold_v1.json
 MLOps/mlflow/artifacts/**
 MLOps/imports/**
@@ -51,6 +57,12 @@ MLOps/imports/**
 !MLOps/imports/imsfd_partial_ft_v1/training_history.csv
 !MLOps/imports/imsfd_partial_ft_v1/01_audit/
 !MLOps/imports/imsfd_partial_ft_v1/01_audit/audit_summary.json
+!MLOps/imports/IMSFD_ArcFace_Output_v2/
+!MLOps/imports/IMSFD_ArcFace_Output_v2/models/
+!MLOps/imports/IMSFD_ArcFace_Output_v2/models/model_metadata.json
+!MLOps/imports/IMSFD_ArcFace_Output_v2/training_history_v2_1.csv
+!MLOps/imports/IMSFD_ArcFace_Output_v2/benchmark_fair/
+!MLOps/imports/IMSFD_ArcFace_Output_v2/benchmark_fair/benchmark_master_table.csv
 
 # Local tracking, databases, logs
 mlflow.db

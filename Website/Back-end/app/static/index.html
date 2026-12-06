@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sistem Registrasi &amp; Verifikasi Wajah Anti-Joki Berbasis MLOps</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3">
+  <link rel="stylesheet" href="/static/styles.css?v=4">
 </head>
 <body data-theme="register">
   <div id="appShell" class="app-shell">
@@ -12,7 +12,7 @@
     <header class="top-header">
       <div class="brand">
         <h1>Sistem Face Recognition Ujian — Anti-Joki &amp; MLOps</h1>
-        <p>InceptionResNetV1 Partial Fine-Tuning (IMSFD) &bull; MTCNN &bull; Anti-Spoofing PAD &bull; Pencarian 1:N</p>
+        <p>InceptionResNetV1 + ArcFace V2.1 (ONNX) &bull; MTCNN + SquarePad &bull; Anti-Spoofing PAD &bull; Pencarian 1:N</p>
       </div>
       <div class="health-pill" id="healthPill">
         <span class="health-dot" id="healthDot"></span>
@@ -183,18 +183,18 @@
             <ul id="driftReasons" style="margin:12px 0 0;padding-left:18px;font-size:0.84rem;color:var(--text)"></ul>
           </div>
 
-          <!-- Right: MLflow, Model V1 Metrics, PAD Calibration & DVC -->
+          <!-- Right: MLflow, Active Model Evaluation, PAD Calibration & DVC -->
           <div class="card card-accent" style="margin-bottom:0">
             <div class="card-header">
               <div>
-                <h2>Integrasi MLflow, Evaluasi Model V1 &amp; DVC</h2>
-                <p>Lineage model terlatih, ambang batas terkalibrasi, dan snapshot dataset.</p>
+                <h2 id="mlopsCardTitle">Integrasi MLflow, Evaluasi Model Aktif &amp; DVC</h2>
+                <p>Lineage model terlatih, evaluasi open-set, ambang batas terkalibrasi, dan dataset bersih.</p>
               </div>
               <span id="mlflowStatusBadge" class="badge badge-gray">MLflow: ...</span>
             </div>
             <div id="mlopsSummaryGrid" class="kv-grid"></div>
             <div style="margin-top:12px">
-              <div class="muted" style="font-weight:600;font-size:0.78rem">Kurva Val ArcFace Top-1 (Epoch 1–15, IMSFD Partial Fine-Tuning)</div>
+              <div id="epochChartTitle" class="muted" style="font-weight:600;font-size:0.78rem">Kurva Validasi Training (Epoch 1–13, IMSFD_Clean V2.1)</div>
               <div id="epochChart" class="epoch-chart"></div>
             </div>
             <div id="dvcBox" class="policy-note"></div>
@@ -258,6 +258,6 @@
   </div>
 
   <canvas id="workCanvas" hidden></canvas>
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

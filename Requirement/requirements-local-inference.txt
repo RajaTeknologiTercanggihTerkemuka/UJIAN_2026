@@ -9,3 +9,4 @@ matplotlib
 scipy
 tqdm
 facenet-pytorch
+onnxruntime>=1.19.0

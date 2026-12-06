@@ -1,12 +1,28 @@
 architecture: InceptionResnetV1
-weights: Face Recognition/artifacts/exported_models/imsfd_partial_ft_v1/inceptionresnetv1_imsfd_partial_finetuned.pth
+runtime: onnxruntime
+model_version: imsfd_facenet_v2_1
+weights: Face Recognition/artifacts/exported_models/imsfd_facenet_v2_1/imsfd_facenet_v2_1_backbone.onnx
+weights_archive_pth: Face Recognition/artifacts/exported_models/imsfd_facenet_v2_1/imsfd_facenet_v2_1_backbone.pth
+metadata: Face Recognition/artifacts/exported_models/imsfd_facenet_v2_1/model_metadata.json
+input_name: face_image
+output_name: embedding_512
 input_size: 160
 embedding_dim: 512
-training_preprocessing_version: squarepad_resize160_fixedstd_v1
-inference_preprocessing_version: mtcnn160_margin20_fixedstd_v1
+training_preprocessing_version: squarepad127_resize160_bilinear_fixedstd_v2_1
+inference_preprocessing_version: mtcnn_squarepad127_resize160_fixedstd_v2_1
+squarepad_fill: [127, 127, 127]
+resize_interpolation: BILINEAR
+mtcnn_margin: 20
 similarity: cosine
-threshold_source: validation_capture_pairs
+default_verify_threshold_1to1: 0.3657
+dedup_threshold_1toN: 0.48
+strict_val_thr_far1: 0.4073
+threshold_source: validation_eer_locked_v2_1
+mlflow_tracking_uri: https://mlflow.153.92.5.145.sslip.io
+mlflow_experiment: InceptionResNetV1_Partial_FineTuning_V2
+mlflow_run_id: a4262f4d009b49ac94f7f64f16fbd7c1
 notes:
-  - Threshold must be calibrated using MTCNN inference output from a representative validation capture set.
-  - Never use test set to tune threshold.
-  - Registration and verification templates must be made using the same model and inference preprocessing versions.
+  - Live camera uses MTCNN bounding-box crop (margin=20) followed by SquarePad(127,127,127) -> Resize(160,160, BILINEAR) -> (pixel - 127.5) / 128.0 -> L2-normalize.
+  - Pre-cropped parity mode bypasses MTCNN and runs SquarePad(127,127,127) -> Resize(160,160, BILINEAR) -> fixed-std directly.
+  - Default 1:1 threshold 0.3657 is locked from Validation EER and can be overridden via FACE_THRESHOLD env var.
+  - 1:N Anti-Joki dedup threshold is calibrated separately in Phase 3 (strict_val_thr_far1 / FAR 0.1%-1% on V2.1 validation pairs).

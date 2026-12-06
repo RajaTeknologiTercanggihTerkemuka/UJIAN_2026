@@ -1,10 +1,15 @@
 from __future__ import annotations
 from dataclasses import dataclass
-from io import BytesIO
-from PIL import Image, ImageOps
+from PIL import Image
 import numpy as np
 import torch
 from facenet_pytorch import MTCNN
+from ..preprocessing.face_preprocess import (
+    SQUAREPAD_FILL,
+    crop_face_with_margin,
+    decode_rgb_image,
+    preprocess_face_pil,
+)
 
 
 class FaceInputError(Exception):
@@ -16,20 +21,25 @@ class FaceInputError(Exception):
 
 @dataclass
 class DetectedFace:
-    tensor: torch.Tensor  # normalized float tensor [3,160,160]
+    array: np.ndarray  # normalized float32 NCHW array [1, 3, 160, 160]
     confidence: float
     bbox: list[float]
     landmarks: list[list[float]] | None
     image_width: int
     image_height: int
 
+    @property
+    def tensor(self) -> torch.Tensor:
+        return torch.from_numpy(self.array)
+
 
 class MTCNNDetector:
     def __init__(self, device: torch.device, image_size=160, margin=20, min_face_size=20,
-                 thresholds=(0.6, 0.7, 0.7)):
+                 thresholds=(0.6, 0.7, 0.7), use_square_pad: bool = True):
         self.device = device
         self.image_size = image_size
         self.margin = margin
+        self.use_square_pad = use_square_pad
         self.mtcnn = MTCNN(
             image_size=image_size,
             margin=margin,
@@ -43,8 +53,7 @@ class MTCNNDetector:
     @staticmethod
     def decode_image(data: bytes) -> Image.Image:
         try:
-            image = Image.open(BytesIO(data))
-            image = ImageOps.exif_transpose(image).convert("RGB")
+            image = decode_rgb_image(data)
             if image.width < 64 or image.height < 64:
                 raise FaceInputError("image_too_small", "Gambar terlalu kecil untuk diproses.")
             return image
@@ -119,16 +128,31 @@ class MTCNNDetector:
         if points is not None and len(points) > selected:
             landmark_list = np.asarray(points[selected], dtype=float).tolist()
 
-        # Reuse the already detected bounding box; this avoids selecting a different face.
-        crop = self.mtcnn.extract(image, np.asarray([box]), save_path=None)
-        if crop is None:
-            raise FaceInputError("crop_failed", "Wajah terdeteksi tetapi crop gagal dibuat.")
-        if crop.ndim == 4:
-            crop = crop[0]
-        # MTCNN post_process=False returns 0..255 pixel tensor.
-        crop = (crop.float() - 127.5) / 128.0
+        if self.use_square_pad:
+            # V2.1 preprocessing: MTCNN box crop (margin=20) -> SquarePad(127,127,127) -> Resize(160,160, BILINEAR) -> fixed-std
+            cropped_pil = crop_face_with_margin(
+                image,
+                box,
+                margin=self.margin,
+                image_size=self.image_size,
+            )
+            face_array = preprocess_face_pil(
+                cropped_pil,
+                image_size=self.image_size,
+                fill=SQUAREPAD_FILL,
+            )
+        else:
+            # Legacy V1 fallback: facenet-pytorch direct extract (resize without SquarePad)
+            crop = self.mtcnn.extract(image, np.asarray([box]), save_path=None)
+            if crop is None:
+                raise FaceInputError("crop_failed", "Wajah terdeteksi tetapi crop gagal dibuat.")
+            if crop.ndim == 4:
+                crop = crop[0]
+            crop = (crop.float() - 127.5) / 128.0
+            face_array = np.ascontiguousarray(crop.unsqueeze(0).detach().cpu().numpy(), dtype=np.float32)
+
         return DetectedFace(
-            tensor=crop.unsqueeze(0).to(self.device),
+            array=face_array,
             confidence=prob,
             bbox=box.tolist(),
             landmarks=landmark_list,
