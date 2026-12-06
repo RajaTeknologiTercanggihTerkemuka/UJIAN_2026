@@ -5,6 +5,13 @@ import os
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
+# V2.1 production defaults (all overridable via environment variables)
+DEFAULT_MODEL_PATH = "Face Recognition/artifacts/exported_models/imsfd_facenet_v2_1/imsfd_facenet_v2_1_backbone.onnx"
+DEFAULT_MODEL_VERSION = "imsfd_facenet_v2_1"
+DEFAULT_PREPROCESSING_VERSION = "mtcnn_squarepad127_resize160_fixedstd_v2_1"
+DEFAULT_THRESHOLD_VERSION = "threshold_v2_1_val_eer"
+DEFAULT_VERIFY_THRESHOLD = 0.3657
+
 
 def resolve_path(value: str | None, default: str | None = None) -> Path | None:
     raw = value or default
@@ -31,7 +38,7 @@ class FaceConfig:
     @classmethod
     def from_env(cls) -> "FaceConfig":
         threshold_raw = os.getenv("FACE_THRESHOLD", "").strip()
-        threshold = float(threshold_raw) if threshold_raw else None
+        threshold = float(threshold_raw) if threshold_raw else DEFAULT_VERIFY_THRESHOLD
         dedup_raw = os.getenv("FACE_DEDUP_THRESHOLD", "").strip()
         dedup_threshold = float(dedup_raw) if dedup_raw else threshold
         threshold_items = tuple(float(x.strip()) for x in os.getenv("MTCNN_THRESHOLDS", "0.6,0.7,0.7").split(","))
@@ -42,10 +49,16 @@ class FaceConfig:
         if dedup_threshold is not None and not (-1.0 <= dedup_threshold <= 1.0):
             raise ValueError("FACE_DEDUP_THRESHOLD cosine harus berada pada rentang -1 sampai 1")
         return cls(
-            model_path=resolve_path(os.getenv("FACE_MODEL_PATH")),
-            model_version=os.getenv("FACE_MODEL_VERSION", "unversioned"),
-            preprocessing_version=os.getenv("FACE_PREPROCESSING_VERSION", "mtcnn160_margin20_fixedstd_v1"),
-            threshold_version=os.getenv("FACE_THRESHOLD_VERSION", "not_calibrated"),
+            model_path=resolve_path(os.getenv("FACE_MODEL_PATH"), DEFAULT_MODEL_PATH),
+            model_version=os.getenv("FACE_MODEL_VERSION", DEFAULT_MODEL_VERSION).strip() or DEFAULT_MODEL_VERSION,
+            preprocessing_version=(
+                os.getenv("FACE_PREPROCESSING_VERSION", DEFAULT_PREPROCESSING_VERSION).strip()
+                or DEFAULT_PREPROCESSING_VERSION
+            ),
+            threshold_version=(
+                os.getenv("FACE_THRESHOLD_VERSION", DEFAULT_THRESHOLD_VERSION).strip()
+                or DEFAULT_THRESHOLD_VERSION
+            ),
             threshold=threshold,
             dedup_threshold=dedup_threshold,
             device=os.getenv("FACE_DEVICE", "auto"),

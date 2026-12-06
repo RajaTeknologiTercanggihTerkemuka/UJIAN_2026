@@ -18,10 +18,11 @@
 
 # Exclude ALL raw/processed/metadata datasets except tiny .dvc pointer files
 Dataset/raw/*/
-Dataset/processed/
+Dataset/processed/*/
 Dataset/metadata/
 Dataset/legacy/
 !Dataset/raw/*.dvc
+!Dataset/processed/*.dvc
 
 # Exclude heavy model weights (mounted via docker-compose volumes at runtime)
 **/*.pth
@@ -39,7 +40,9 @@ Face Recognition/third_party/Silent-Face-Anti-Spoofing/images/
 Face Recognition/third_party/Silent-Face-Anti-Spoofing/resources/
 MLOps/mlflow/server-data/
 MLOps/mlflow/artifacts/
-MLOps/imports/IMSFD_ArcFace_Output_v2/
+MLOps/imports/IMSFD_ArcFace_Output_v2/plots_v2_1/
+MLOps/imports/IMSFD_ArcFace_Output_v2/splits/
+MLOps/imports/IMSFD_ArcFace_Output_v2/benchmark_fair/*.png
 MLOps/imports/imsfd_partial_ft_v1/03_checkpoints/
 MLOps/imports/imsfd_partial_ft_v1/04_plots/
 MLOps/imports/imsfd_partial_ft_v1/02_splits/

@@ -72,6 +72,9 @@ def main() -> int:
             print(f"[INFO] pgvector tersedia di PostgreSQL server (installed={installed}). Menjalankan 003_enable_pgvector_hnsw.sql ...")
             try:
                 run_sql_file(engine, MIGRATIONS_DIR / "003_enable_pgvector_hnsw.sql")
+                mig_004 = MIGRATIONS_DIR / "004_v2_1_partial_hnsw.sql"
+                if mig_004.exists():
+                    run_sql_file(engine, mig_004)
             except Exception as exc:
                 print(
                     f"[WARN] Gagal mengaktifkan pgvector (kemungkinan perlu hak superuser untuk CREATE EXTENSION vector): {exc}\n"

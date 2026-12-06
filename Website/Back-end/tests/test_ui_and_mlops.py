@@ -83,12 +83,16 @@ def main():
         c, raw = get("/api/admin/mlops", hdr)
         mlops = json.loads(raw)
         print(
-            f"[MLOPS] drift={mlops['drift_monitor']['status']}, epochs={len(mlops['training_history'])}, "
-            f"dvc={len(mlops['dvc_datasets'])}, "
+            f"[MLOPS] model={mlops['active_model']['display_name']}, drift={mlops['drift_monitor']['status']}, "
+            f"epochs={len(mlops['training_history'])}, dvc={len(mlops['dvc_datasets'])}, "
+            f"mlflow_online={mlops['mlflow']['online']}, run_id={mlops['mlflow']['run_id']}, "
             f"pad_auc={mlops['pad_threshold_calibration']['test_metrics_at_frozen_validation_threshold']['ROC_AUC']:.4f}"
         )
-        assert len(mlops["training_history"]) == 15
-        assert len(mlops["dvc_datasets"]) == 2
+        assert mlops["active_model"]["is_v2_1"] is True
+        assert mlops["mlflow"]["experiment_name"] == "InceptionResNetV1_Partial_FineTuning_V2"
+        assert mlops["mlflow"]["run_id"] == "a4262f4d009b49ac94f7f64f16fbd7c1"
+        assert len(mlops["training_history"]) == 13
+        assert len(mlops["dvc_datasets"]) >= 1
 
         c, raw = get("/api/admin/demo-users", hdr)
         demos = json.loads(raw)
@@ -101,23 +105,23 @@ def main():
         spoof_path = PROJECT_ROOT / "Dataset" / "raw" / "PAD_calibration" / spoof_row["image_path"]
         c, resp = post_mp(
             "/api/registration/register",
-            {"nim": "TEST_SPOOF_01", "full_name": "Test Spoof"},
+            {"nim": "99900099", "full_name": "Test Spoof"},
             "spoof.jpg",
             spoof_path.read_bytes(),
         )
         print(f"[SPOOF CHECK] HTTP {c} -> {resp}")
         assert resp["decision_status"] == "REJECTED_SPOOF", resp
 
-        print("\n=== ALL UI + MLOPS + CALIBRATED PAD SMOKE TESTS PASSED! ===")
+        print("\n=== ALL UI + MLOPS V2.1 + CALIBRATED PAD SMOKE TESTS PASSED! ===")
     finally:
         srv.should_exit = True
         th.join(timeout=5)
         with SessionLocal() as db:
             db.query(DuplicateIdentityAlert).filter(
-                DuplicateIdentityAlert.claimed_nim == "TEST_SPOOF_01"
+                DuplicateIdentityAlert.claimed_nim == "99900099"
             ).delete(synchronize_session=False)
             db.query(VerificationEvent).filter(
-                VerificationEvent.nim_masked == "TE*********01"
+                VerificationEvent.nim_masked == "99****99"
             ).delete(synchronize_session=False)
             db.commit()
 

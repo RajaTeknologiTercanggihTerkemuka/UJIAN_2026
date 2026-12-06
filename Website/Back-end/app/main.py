@@ -86,12 +86,14 @@ app.include_router(admin.router, prefix='/api/admin', tags=['admin'])
 def health():
     ready = bool(getattr(app.state, 'model_ready', False))
     vector_index = getattr(app.state, 'vector_index', None)
+    face_engine = getattr(app.state, 'face_engine', None)
     return {
         'status': 'ready' if ready else 'not_ready',
         'model_ready': ready,
         'startup_error': None if ready else getattr(app.state, 'startup_error', 'Model not loaded'),
         'model_version': getattr(getattr(app.state, 'face_config', None), 'model_version', None),
         'preprocessing_version': getattr(getattr(app.state, 'face_config', None), 'preprocessing_version', None),
+        'runtime_backend': getattr(face_engine, 'runtime_backend', None),
         'vector_backend': getattr(vector_index, 'backend', None),
         'indexed_vectors': getattr(vector_index, 'candidate_count', 0),
     }

@@ -12,3 +12,4 @@ opencv-python-headless>=4.9
 prometheus-client>=0.20
 pandas>=2.0
 scikit-learn>=1.4
+onnxruntime>=1.19.0

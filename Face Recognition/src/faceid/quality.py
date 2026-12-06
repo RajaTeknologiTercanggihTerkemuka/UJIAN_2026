@@ -20,9 +20,12 @@ class FaceQuality:
         return asdict(self)
 
 
-def assess_face_quality(face_tensor: torch.Tensor) -> FaceQuality:
+def assess_face_quality(face_tensor) -> FaceQuality:
     """Soft quality flags only. These warnings do not reject a face by themselves."""
-    arr = face_tensor.detach().cpu().float().numpy()
+    if hasattr(face_tensor, "detach"):
+        arr = face_tensor.detach().cpu().float().numpy()
+    else:
+        arr = np.asarray(face_tensor, dtype=np.float32)
     if arr.ndim == 4:
         arr = arr[0]
     # Input tensor is fixed-standardized; revert approximately to pixel scale.

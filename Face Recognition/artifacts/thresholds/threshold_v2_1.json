@@ -1,0 +1,37 @@
+{
+  "threshold_version": "threshold_v2_1_val_eer",
+  "model_version": "imsfd_facenet_v2_1",
+  "preprocessing_version": "mtcnn_squarepad127_resize160_fixedstd_v2_1",
+  "runtime_backend": "onnxruntime",
+  "threshold": 0.3657,
+  "threshold_exact": 0.3657081425189972,
+  "dedup_threshold_1toN": 0.48,
+  "strict_val_thr_far1": 0.40727144479751587,
+  "eer_estimate": 0.022333333333333306,
+  "test_eer": 0.031000000000000014,
+  "test_roc_auc": 0.9942737777777778,
+  "hard_imp_p99_sim": 0.47773435711860657,
+  "hard_gen_p10_sim": 0.5444429516792297,
+  "demo_10_validation": {
+    "genuine_pairs": 10,
+    "genuine_min": 0.6856,
+    "genuine_mean": 0.8411,
+    "genuine_max": 0.9872,
+    "impostor_pairs": 135,
+    "impostor_mean": 0.0251,
+    "impostor_p95": 0.3206,
+    "impostor_max": 0.3977
+  },
+  "onnx_verification": {
+    "input_name": "face_image",
+    "output_name": "embedding_512",
+    "max_abs_diff_vs_pth": 1.257285475730896e-07,
+    "min_cosine_sim_vs_pth": 1.0,
+    "latency_cpu_onnx_mean_ms": 133.96,
+    "latency_cpu_onnx_p50_ms": 116.97,
+    "latency_cpu_onnx_p95_ms": 214.34,
+    "latency_cpu_pth_mean_ms": 367.69,
+    "speedup_vs_pth": 2.74
+  },
+  "calibrated_at": "2026-12-06T13:43:07.975178+00:00"
+}

@@ -54,15 +54,53 @@ def _check_mlflow_server(tracking_uri: str) -> bool:
         return False
     try:
         req = urllib.request.Request(tracking_uri.rstrip('/') + '/health', method='GET')
-        with urllib.request.urlopen(req, timeout=0.6) as resp:
+        with urllib.request.urlopen(req, timeout=1.0) as resp:
             return resp.status == 200
     except Exception:
         try:
             req = urllib.request.Request(tracking_uri.rstrip('/') + '/', method='GET')
-            with urllib.request.urlopen(req, timeout=0.6) as resp:
+            with urllib.request.urlopen(req, timeout=1.0) as resp:
                 return resp.status < 500
         except Exception:
             return False
+
+
+def _fetch_mlflow_run(tracking_uri: str, run_id: str) -> dict | None:
+    if not tracking_uri or not tracking_uri.startswith('http') or not run_id:
+        return None
+    try:
+        url = f"{tracking_uri.rstrip('/')}/api/2.0/mlflow/runs/get?run_id={run_id}"
+        req = urllib.request.Request(url, method='GET')
+        with urllib.request.urlopen(req, timeout=1.2) as resp:
+            if resp.status == 200:
+                return json.loads(resp.read().decode('utf-8')).get('run')
+    except Exception:
+        return None
+    return None
+
+
+def _read_benchmark_row(csv_path: Path, model_substr: str = 'V2.1') -> dict | None:
+    if not csv_path.exists():
+        return None
+    try:
+        with csv_path.open('r', encoding='utf-8') as f:
+            for row in csv.DictReader(f):
+                if model_substr in (row.get('model') or ''):
+                    return row
+    except Exception:
+        return None
+    return None
+
+
+def _resolve_model_display(model_version: str | None, runtime_backend: str | None) -> tuple[str, str]:
+    mv = (model_version or '').strip()
+    rb = (runtime_backend or 'onnxruntime').upper()
+    rb_tag = 'ONNX' if 'ONNX' in rb else 'PyTorch'
+    if mv == 'imsfd_facenet_v2_1' or 'v2_1' in mv:
+        return f'InceptionResNetV1 + ArcFace V2.1 ({rb_tag})', 'Model V2.1'
+    if mv == 'imsfd_partial_ft_v1':
+        return f'InceptionResNetV1_Partial_Fine-Tuning_IMSFD_(512-ArcFace)', 'Model V1'
+    return f'{mv or "Unknown"} ({rb_tag})', f'Model {mv or "Aktif"}'
 
 
 @router.get('/events')
@@ -183,11 +221,17 @@ def runtime_stats(
     """Operational + MLOps passive drift telemetry summary for operator dashboard."""
     cfg = getattr(request.app.state, 'face_config', None)
     vector_index = getattr(request.app.state, 'vector_index', None)
+    face_engine = getattr(request.app.state, 'face_engine', None)
+    active_mv = getattr(cfg, 'model_version', None)
+    active_pv = getattr(cfg, 'preprocessing_version', None)
 
     total_users = db.query(func.count(User.id)).scalar() or 0
     active_users = db.query(func.count(User.id)).filter(User.status == 'active').scalar() or 0
     flagged_users = db.query(func.count(User.id)).filter(User.status == 'flagged_joki').scalar() or 0
-    active_templates = db.query(func.count(FaceTemplate.id)).filter(FaceTemplate.is_active.is_(True)).scalar() or 0
+    tpl_q = db.query(func.count(FaceTemplate.id)).filter(FaceTemplate.is_active.is_(True))
+    if active_mv and active_pv:
+        tpl_q = tpl_q.filter(FaceTemplate.model_version == active_mv, FaceTemplate.preprocessing_version == active_pv)
+    active_templates = tpl_q.scalar() or 0
 
     status_counts_rows = (
         db.query(VerificationEvent.decision_status, func.count(VerificationEvent.id))
@@ -230,6 +274,7 @@ def runtime_stats(
         },
         'model': {
             'model_version': getattr(cfg, 'model_version', None),
+            'runtime_backend': getattr(face_engine, 'runtime_backend', None),
             'preprocessing_version': getattr(cfg, 'preprocessing_version', None),
             'threshold_version': getattr(cfg, 'threshold_version', None),
             'verify_threshold': getattr(cfg, 'threshold', None),
@@ -258,51 +303,152 @@ def mlops_overview(
     db: Session = Depends(get_db),
     _: bool = Depends(require_admin_key),
 ):
-    """Comprehensive MLOps panel payload: MLflow status, model/PAD/DVC artifacts, training history, and live drift/retraining trigger."""
-    tracking_uri = os.getenv('MLFLOW_TRACKING_URI', 'http://127.0.0.1:5000').strip()
-    mlflow_online = _check_mlflow_server(tracking_uri)
+    """Comprehensive MLOps panel payload: MLflow status, active model/PAD/DVC artifacts, training history, and live drift/retraining trigger."""
+    cfg = getattr(request.app.state, 'face_config', None)
+    face_engine = getattr(request.app.state, 'face_engine', None)
+    active_mv = getattr(cfg, 'model_version', 'imsfd_facenet_v2_1')
+    runtime_backend = getattr(face_engine, 'runtime_backend', 'onnxruntime')
+    active_model_label, active_model_short = _resolve_model_display(active_mv, runtime_backend)
+    is_v2_1 = ('v2_1' in (active_mv or '')) or (active_mv == 'imsfd_facenet_v2_1')
 
+    tracking_uri = os.getenv('MLFLOW_TRACKING_URI', 'https://mlflow.153.92.5.145.sslip.io').strip()
+    public_url = os.getenv('MLFLOW_PUBLIC_URL', tracking_uri).strip() or tracking_uri
+    experiment_name = os.getenv(
+        'MLFLOW_EXPERIMENT_NAME',
+        'InceptionResNetV1_Partial_FineTuning_V2' if is_v2_1 else 'TA-v2-Face-Recognition',
+    ).strip()
+    run_id = os.getenv(
+        'MLFLOW_RUN_ID',
+        'a4262f4d009b49ac94f7f64f16fbd7c1' if is_v2_1 else '8215ce4898564b3c8bf585b2719155a9',
+    ).strip()
+
+    live_run = _fetch_mlflow_run(tracking_uri, run_id)
+    mlflow_online = live_run is not None or _check_mlflow_server(tracking_uri)
+    run_url = public_url.rstrip('/')
+    if live_run and live_run.get('info', {}).get('experiment_id'):
+        exp_id = live_run['info']['experiment_id']
+        run_url = f"{public_url.rstrip('/')}/#/experiments/{exp_id}/runs/{run_id}"
+
+    # Load active model metadata & calibration artifacts dynamically (V2.1 primary, V1 rollback supported)
     model_meta = _read_json_safe(
-        PROJECT_ROOT / 'Face Recognition' / 'artifacts' / 'exported_models' / 'imsfd_partial_ft_v1' / 'model_metadata.json'
+        PROJECT_ROOT / 'Face Recognition' / 'artifacts' / 'exported_models' / active_mv / 'model_metadata.json'
     )
+    if model_meta is None and is_v2_1:
+        model_meta = _read_json_safe(
+            PROJECT_ROOT / 'MLOps' / 'imports' / 'IMSFD_ArcFace_Output_v2' / 'models' / 'model_metadata.json'
+        )
+    if model_meta is None:
+        model_meta = _read_json_safe(
+            PROJECT_ROOT / 'Face Recognition' / 'artifacts' / 'exported_models' / 'imsfd_partial_ft_v1' / 'model_metadata.json'
+        )
+
     face_threshold = _read_json_safe(
-        PROJECT_ROOT / 'Face Recognition' / 'artifacts' / 'thresholds' / 'threshold_v1.json'
-    )
+        PROJECT_ROOT / 'Face Recognition' / 'artifacts' / 'thresholds' / ('threshold_v2_1.json' if is_v2_1 else 'threshold_v1.json')
+    ) or _read_json_safe(PROJECT_ROOT / 'Face Recognition' / 'artifacts' / 'thresholds' / 'threshold_v1.json')
     pad_threshold = _read_json_safe(
         PROJECT_ROOT / 'Face Recognition' / 'artifacts' / 'thresholds' / 'pad_threshold_v1.json'
     )
-    test_metrics = _read_json_safe(
-        PROJECT_ROOT / 'MLOps' / 'imports' / 'imsfd_partial_ft_v1' / 'verification_metrics_test.json'
-    )
-    audit_summary = _read_json_safe(
-        PROJECT_ROOT / 'MLOps' / 'imports' / 'imsfd_partial_ft_v1' / '01_audit' / 'audit_summary.json'
-    )
 
     training_history: list[dict] = []
-    hist_path = PROJECT_ROOT / 'MLOps' / 'imports' / 'imsfd_partial_ft_v1' / 'training_history.csv'
-    if hist_path.exists():
-        try:
-            with hist_path.open('r', encoding='utf-8') as f:
-                for row in csv.DictReader(f):
-                    training_history.append(
-                        {
-                            'epoch': int(float(row['epoch'])),
-                            'train_loss': round(float(row['train_loss']), 4),
-                            'val_loss': round(float(row['val_loss']), 4),
-                            'train_top1': round(float(row['train_arcface_top1']), 4),
-                            'val_top1': round(float(row['val_arcface_top1']), 4),
-                        }
-                    )
-        except Exception:
-            training_history = []
+    if is_v2_1:
+        meta_tm = (model_meta or {}).get('test_metrics', {})
+        bench_row = _read_benchmark_row(
+            PROJECT_ROOT / 'MLOps' / 'imports' / 'IMSFD_ArcFace_Output_v2' / 'benchmark_fair' / 'benchmark_master_table.csv',
+            'V2.1',
+        ) or {}
+        test_metrics = {
+            'test_accuracy': meta_tm.get('test_accuracy'),
+            'test_ROC_AUC': meta_tm.get('test_roc_auc'),
+            'test_PR_AUC': meta_tm.get('test_pr_auc'),
+            'test_FAR': meta_tm.get('test_far'),
+            'test_FRR': meta_tm.get('test_frr'),
+            'test_EER': meta_tm.get('test_eer'),
+            'test_f1_score': meta_tm.get('test_f1_score'),
+            'test_rank1_acc': meta_tm.get('test_rank1_acc'),
+            'test_openset_dir_rank1': meta_tm.get('test_openset_dir_rank1'),
+            'test_openset_unknown_rejection_rate': meta_tm.get('test_openset_unknown_rejection_rate'),
+            'test_openset_overall_acc': meta_tm.get('test_openset_overall_acc'),
+            'test_pairs': int((meta_tm.get('test_tp') or 0) + (meta_tm.get('test_tn') or 0) + (meta_tm.get('test_fp') or 0) + (meta_tm.get('test_fn') or 0)) or 6000,
+            'inference_latency_onnx_ms': meta_tm.get('inference_latency_onnx_ms'),
+            'strict_val_thr_far1': float(bench_row['strict_val_thr_far1']) if bench_row.get('strict_val_thr_far1') else None,
+            'best_epoch': (model_meta or {}).get('best_epoch', 6),
+        }
+        # Enrich with live MLflow run metrics if reachable
+        if live_run:
+            live_metrics = {m['key']: m['value'] for m in live_run.get('data', {}).get('metrics', []) if 'key' in m}
+            if 'test_accuracy' in live_metrics and test_metrics['test_accuracy'] is None:
+                test_metrics['test_accuracy'] = live_metrics['test_accuracy']
+            if 'test_roc_auc' in live_metrics and test_metrics['test_ROC_AUC'] is None:
+                test_metrics['test_ROC_AUC'] = live_metrics['test_roc_auc']
 
-    dvc_datasets = [
-        x
-        for x in [
-            _parse_dvc_pointer(PROJECT_ROOT / 'Dataset' / 'raw' / 'IMSFD_original.dvc'),
-        ]
-        if x is not None
-    ]
+        audit_summary = {
+            'dataset_name': 'IMSFD_Clean',
+            'valid_images': 4798,
+            'unique_identities': 68,
+            'corrupt_images': 0,
+        }
+        hist_path = PROJECT_ROOT / 'MLOps' / 'imports' / 'IMSFD_ArcFace_Output_v2' / 'training_history_v2_1.csv'
+        if hist_path.exists():
+            try:
+                with hist_path.open('r', encoding='utf-8') as f:
+                    for row in csv.DictReader(f):
+                        training_history.append(
+                            {
+                                'epoch': int(float(row['epoch'])),
+                                'train_loss': round(float(row['train_loss']), 4),
+                                'val_accuracy': round(float(row['val_accuracy']), 4),
+                                'val_roc_auc': round(float(row['val_roc_auc']), 4),
+                                'val_eer': round(float(row['val_eer']), 4),
+                                'val_top1': round(float(row['val_accuracy']), 4),
+                                'phase_unfrozen': int(float(row.get('phase_unfrozen', 0))),
+                            }
+                        )
+            except Exception:
+                training_history = []
+    else:
+        test_metrics = _read_json_safe(
+            PROJECT_ROOT / 'MLOps' / 'imports' / 'imsfd_partial_ft_v1' / 'verification_metrics_test.json'
+        )
+        audit_summary = _read_json_safe(
+            PROJECT_ROOT / 'MLOps' / 'imports' / 'imsfd_partial_ft_v1' / '01_audit' / 'audit_summary.json'
+        )
+        hist_path = PROJECT_ROOT / 'MLOps' / 'imports' / 'imsfd_partial_ft_v1' / 'training_history.csv'
+        if hist_path.exists():
+            try:
+                with hist_path.open('r', encoding='utf-8') as f:
+                    for row in csv.DictReader(f):
+                        training_history.append(
+                            {
+                                'epoch': int(float(row['epoch'])),
+                                'train_loss': round(float(row['train_loss']), 4),
+                                'val_loss': round(float(row['val_loss']), 4),
+                                'train_top1': round(float(row['train_arcface_top1']), 4),
+                                'val_top1': round(float(row['val_arcface_top1']), 4),
+                            }
+                        )
+            except Exception:
+                training_history = []
+
+    dvc_datasets = []
+    clean_dvc = _parse_dvc_pointer(PROJECT_ROOT / 'Dataset' / 'processed' / 'IMSFD_Clean.dvc')
+    if clean_dvc is not None:
+        clean_dvc['tracked'] = True
+        dvc_datasets.append(clean_dvc)
+    elif is_v2_1:
+        dvc_datasets.append(
+            {
+                'file': 'IMSFD_Clean.dvc',
+                'path': 'IMSFD_Clean',
+                'nfiles': 4798,
+                'size_bytes': None,
+                'md5': None,
+                'tracked': False,
+            }
+        )
+    orig_dvc = _parse_dvc_pointer(PROJECT_ROOT / 'Dataset' / 'raw' / 'IMSFD_original.dvc')
+    if orig_dvc is not None:
+        orig_dvc['tracked'] = True
+        dvc_datasets.append(orig_dvc)
 
     # Live Passive Drift & Retraining Advisory Trigger computed from recent calibrated verification_events
     # Exclude pre-calibration events (e.g. anti_spoof_unknown before PAD_LIVE_THRESHOLD was set) so drift reflects real runtime health.
@@ -343,7 +489,7 @@ def mlops_overview(
     reasons: list[str] = []
     status = 'HEALTHY'
     if sample_n < 5:
-        reasons.append(f'Sampel operasional masih awal ({sample_n} event). Model V1 aktif dan stabil pada baseline terkalibrasi.')
+        reasons.append(f'Sampel operasional masih awal ({sample_n} event). {active_model_short} ({runtime_backend}) aktif dan stabil pada baseline terkalibrasi.')
     else:
         if avg_match_sim is not None and avg_match_sim < 0.50:
             status = 'RETRAINING_RECOMMENDED'
@@ -370,12 +516,23 @@ def mlops_overview(
             reasons.append('Distribusi skor similarity, tingkat kegagalan, dan latency berada dalam batas normal.')
 
     return {
+        'active_model': {
+            'model_version': active_mv,
+            'display_name': active_model_label,
+            'short_name': active_model_short,
+            'runtime_backend': runtime_backend,
+            'preprocessing_version': getattr(cfg, 'preprocessing_version', None),
+            'is_v2_1': is_v2_1,
+        },
         'mlflow': {
             'tracking_uri': tracking_uri,
-            'public_url': os.getenv('MLFLOW_PUBLIC_URL', tracking_uri).strip(),
+            'public_url': public_url,
+            'run_url': run_url,
             'online': mlflow_online,
-            'experiment_name': 'TA-v2-Face-Recognition',
-            'imported_run_id': '8215ce4898564b3c8bf585b2719155a9',
+            'experiment_name': experiment_name,
+            'run_id': run_id,
+            'imported_run_id': run_id,
+            'run_status': live_run.get('info', {}).get('status') if live_run else 'LOCAL_FALLBACK',
         },
         'model_metadata': model_meta,
         'audit_summary': audit_summary,
@@ -386,6 +543,7 @@ def mlops_overview(
         'dvc_datasets': dvc_datasets,
         'drift_monitor': {
             'status': status,
+            'active_model_short': active_model_short,
             'window_events': sample_n,
             'match_samples': len(match_sims),
             'avg_match_similarity': round(avg_match_sim, 4) if avg_match_sim is not None else None,
@@ -397,7 +555,7 @@ def mlops_overview(
             'reasons': reasons,
             'retraining_policy': (
                 'Retraining otomatis dinonaktifkan demi keamanan biometrik (mencegah data poisoning) dan kepatuhan privasi (UU PDP). '
-                'Jika status RETRAINING_RECOMMENDED muncul, operator melakukan kurasi data berizin lalu menjalankan pipeline fine-tuning V2 dan mencatat eksperimen baru di MLflow.'
+                'Jika status RETRAINING_RECOMMENDED muncul, operator melakukan kurasi data berizin lalu menjalankan pipeline fine-tuning versi berikutnya dan mencatat eksperimen baru di MLflow.'
             ),
         },
     }

@@ -21,7 +21,10 @@ from app.database import SessionLocal
 from app.main import app
 from app.models import DuplicateIdentityAlert, FaceTemplate, User, VerificationEvent
 
-TEST_NIM_PREFIX = "TESTJOKI_"
+TEST_NIM_PREFIX = "999000"
+NIM_PAD = "99900001"
+NIM_A1 = "99900011"
+NIM_A2 = "99900012"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 TEST_PORT = 18765
 BASE_URL = f"http://127.0.0.1:{TEST_PORT}"
@@ -81,21 +84,26 @@ def _http_post_multipart(
         return e.code, json.loads(e.read().decode("utf-8"))
 
 
-def _pick_two_identities(source_dir: Path, face_engine, vector_index) -> tuple[list[Path], list[Path]]:
+def _pick_two_identities(source_dir: Path, face_engine, vector_index, antispoof=None) -> tuple[list[Path], list[Path]]:
     found: list[list[Path]] = []
-    dedup_th = face_engine.config.dedup_threshold or 0.75
+    dedup_th = face_engine.config.dedup_threshold or 0.48
     with SessionLocal() as db:
         for sub in sorted(source_dir.iterdir()):
             if not sub.is_dir():
                 continue
             imgs = sorted(p for p in sub.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
             valid_imgs: list[Path] = []
-            for img in imgs[:10]:
+            for img in imgs[:15]:
                 try:
-                    emb = face_engine.embed_image_bytes(img.read_bytes())["embedding"]
+                    emb_res = face_engine.embed_image_bytes(img.read_bytes())
+                    emb = emb_res["embedding"]
+                    if antispoof is not None:
+                        pad = antispoof.predict(emb_res["original_rgb_for_pad"], emb_res["bbox_xywh"])
+                        if pad.status == "spoof_suspected":
+                            continue
                     res = vector_index.search(db, emb, top_k=1)
                     if res.matches and res.matches[0].similarity >= dedup_th:
-                        continue
+                        break  # Skip entire folder if this identity is already in gallery
                     valid_imgs.append(img)
                 except Exception:
                     continue
@@ -128,7 +136,7 @@ def _cleanup_test_records() -> None:
             db.query(FaceTemplate).filter(FaceTemplate.user_id.in_(ids)).delete(synchronize_session=False)
             db.query(User).filter(User.id.in_(ids)).delete(synchronize_session=False)
         db.query(VerificationEvent).filter(
-            VerificationEvent.nim_masked.like("TE%*")
+            VerificationEvent.nim_masked.like("99****%")
         ).delete(synchronize_session=False)
         db.commit()
 
@@ -160,67 +168,76 @@ def run_e2e_test() -> None:
     thread = None
     try:
         server, thread = _start_server()
-        person_a_imgs, person_b_imgs = _pick_two_identities(source_dir, app.state.face_engine, app.state.vector_index)
+        person_a_imgs, person_b_imgs = _pick_two_identities(
+            source_dir, app.state.face_engine, app.state.vector_index, app.state.antispoof
+        )
         a_img1 = person_a_imgs[0].read_bytes()
         a_img2 = person_a_imgs[1].read_bytes()
         b_img1 = person_b_imgs[0].read_bytes()
 
-        # 0. Health check
+        # 0. Health check (verify ONNX V2.1 runtime)
         code, health = _http_get("/api/health")
         assert code == 200, health
         print("[0] /api/health:", health)
         assert health["model_ready"] is True
+        assert health["runtime_backend"] == "onnxruntime", health
+        assert health["model_version"] == "imsfd_facenet_v2_1", health
         assert health["vector_backend"] in {"pgvector_hnsw", "numpy_matrix_cache"}
         assert health["indexed_vectors"] > 0
 
-        # 1. Fail-safe PAD gate test: REQUIRE_ANTISPOOF=true & blank PAD_LIVE_THRESHOLD -> REVIEW_REQUIRED
+        # 1. Active Liveness spoof gate test (active_liveness_passed=false -> REJECTED_SPOOF)
         os.environ["REQUIRE_ANTISPOOF"] = "true"
         code, d1 = _http_post_multipart(
             "/api/registration/register",
-            {"nim": f"{TEST_NIM_PREFIX}PAD1", "full_name": "Test FailSafe PAD", "exam_year": "2026"},
+            {
+                "nim": NIM_PAD,
+                "full_name": "Test ActiveLiveness Spoof",
+                "exam_year": "2026",
+                "active_liveness_passed": "false",
+            },
             "image", "a1.jpg", a_img1,
         )
         assert code == 200, d1
-        print("[1] Fail-safe PAD gate (uncalibrated):", d1)
-        assert d1["decision_status"] == "REVIEW_REQUIRED", d1
+        print("[1] Active Liveness spoof gate:", d1)
+        assert d1["decision_status"] == "REJECTED_SPOOF", d1
 
         # Controlled non-PAD flow to verify all 1:N Anti-Joki & 1:1 verification branches
         os.environ["REQUIRE_ANTISPOOF"] = "false"
 
-        # 2. Legitimate NEW registration (Person A -> TESTJOKI_A1)
+        # 2. Legitimate NEW registration (Person A -> 99900011)
         code, d2 = _http_post_multipart(
             "/api/registration/register",
-            {"nim": f"{TEST_NIM_PREFIX}A1", "full_name": "Test Peserta A", "exam_year": "2026"},
+            {"nim": NIM_A1, "full_name": "Test Peserta A", "exam_year": "2026"},
             "image", "a1.jpg", a_img1,
         )
         assert code == 200, d2
         print("[2] New registration (Person A -> A1):", d2)
         assert d2["decision_status"] == "REGISTERED_NEW", d2
 
-        # 3. Anti-Joki Case 1: Person A (different photo!) tries registering under DIFFERENT NIM TESTJOKI_A2
+        # 3. Anti-Joki Case 1: Person A (different photo!) tries registering under DIFFERENT NIM 99900012
         code, d3 = _http_post_multipart(
             "/api/registration/register",
-            {"nim": f"{TEST_NIM_PREFIX}A2", "full_name": "Joki Identitas B", "exam_year": "2026"},
+            {"nim": NIM_A2, "full_name": "Joki Identitas B", "exam_year": "2026"},
             "image", "a2.jpg", a_img2,
         )
         assert code == 200, d3
         print("[3] Anti-Joki Duplicate Face (Person A -> A2):", d3)
         assert d3["decision_status"] == "REJECTED_DUPLICATE_FACE", d3
 
-        # 4. Anti-Joki Case 2: Person B tries overwriting Person A's existing NIM TESTJOKI_A1
+        # 4. Anti-Joki Case 2: Person B tries overwriting Person A's existing NIM 99900011
         code, d4 = _http_post_multipart(
             "/api/registration/register",
-            {"nim": f"{TEST_NIM_PREFIX}A1", "full_name": "Pengambilalih NIM", "exam_year": "2026"},
+            {"nim": NIM_A1, "full_name": "Pengambilalih NIM", "exam_year": "2026"},
             "image", "b1.jpg", b_img1,
         )
         assert code == 200, d4
         print("[4] Anti-Joki NIM Takeover (Person B -> A1):", d4)
         assert d4["decision_status"] == "REJECTED_NIM_FACE_MISMATCH", d4
 
-        # 5. Legitimate Re-Registration: Person A re-registers under OWN NIM TESTJOKI_A1 with a_img2
+        # 5. Legitimate Re-Registration: Person A re-registers under OWN NIM 99900011 with a_img2
         code, d5 = _http_post_multipart(
             "/api/registration/register",
-            {"nim": f"{TEST_NIM_PREFIX}A1", "full_name": "Test Peserta A Updated", "exam_year": "2026"},
+            {"nim": NIM_A1, "full_name": "Test Peserta A Updated", "exam_year": "2026"},
             "image", "a2.jpg", a_img2,
         )
         assert code == 200, d5
@@ -230,7 +247,7 @@ def run_e2e_test() -> None:
         # 6. 1:1 Verification: Genuine (Person A -> A1 = MATCH) and Impostor (Person B -> A1 = MISMATCH)
         code, d6a = _http_post_multipart(
             "/api/verification/verify",
-            {"nim": f"{TEST_NIM_PREFIX}A1"},
+            {"nim": NIM_A1},
             "image", "a1.jpg", a_img1,
         )
         assert code == 200, d6a
@@ -239,7 +256,7 @@ def run_e2e_test() -> None:
 
         code, d6b = _http_post_multipart(
             "/api/verification/verify",
-            {"nim": f"{TEST_NIM_PREFIX}A1"},
+            {"nim": NIM_A1},
             "image", "b1.jpg", b_img1,
         )
         assert code == 200, d6b
@@ -291,7 +308,7 @@ def run_e2e_test() -> None:
         else:
             os.environ["REQUIRE_ANTISPOOF"] = orig_require_pad
         _cleanup_test_records()
-        print("[CLEANUP] Semua data uji TESTJOKI_* berhasil dibersihkan dari PostgreSQL.")
+        print("[CLEANUP] Semua data uji 999000* berhasil dibersihkan dari PostgreSQL.")
 
 
 if __name__ == "__main__":
