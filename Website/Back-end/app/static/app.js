@@ -563,7 +563,7 @@
 
   function alertTypeLabel(t) {
     const m = {
-      duplicate_face_different_nim: 'Joki Tipe B (Duplikat 1:N)',
+      duplicate_face_different_nim: 'Joki (Duplikat 1:N)',
       nim_takeover_attempt: 'Takeover NIM Terdaftar',
       spoof_on_register: 'Spoof saat Registrasi',
       spoof_on_verify: 'Spoof saat Verifikasi',
@@ -669,7 +669,7 @@
 
     // 2. MLflow, Active Model Evaluation, PAD & DVC
     const cardTitle = document.getElementById('mlopsCardTitle');
-    if (cardTitle) cardTitle.textContent = `Integrasi MLflow, Evaluasi ${activeShort} & DVC`;
+    if (cardTitle) cardTitle.textContent = 'Integrasi MLflow, Evaluasi Model & DVC';
 
     const mlf = mlops.mlflow || {};
     const mlfBadge = document.getElementById('mlflowStatusBadge');
@@ -865,8 +865,8 @@
           <td>${decisionBadge(e.decision_status)}</td>
           <td>${esc(e.matched_nim_masked || '—')}</td>
           <td>${fmtNum(e.similarity_score, 4)} / ${fmtNum(e.threshold_used, 2)}</td>
-          <td>${esc(e.antispoof_status)} (${fmtNum(e.antispoof_score, 3)})</td>
-          <td>${esc(e.candidate_count ?? '—')} (${esc(e.search_backend || '—')})</td>
+          <td>${fmtNum(e.antispoof_score, 3)}</td>
+          <td>${esc(e.search_backend || '—')}</td>
           <td>${e.comparison_latency_ms !== null ? e.comparison_latency_ms.toFixed(2) + ' ms' : '—'}</td>
           <td>${e.total_latency_ms !== null ? e.total_latency_ms.toFixed(0) + ' ms' : '—'}</td>
           <td>${esc(e.failure_reason || '—')}</td>
@@ -876,7 +876,7 @@
     wrap.innerHTML = `<table>
       <thead><tr>
         <th>Waktu</th><th>Mode</th><th>NIM</th><th>Keputusan</th><th>Match NIM</th>
-        <th>Similarity / Th</th><th>PAD (Skor)</th><th>Kandidat (Backend)</th>
+        <th>Similarity / Th</th><th>PAD Score</th><th>Backend</th>
         <th>Search Latency</th><th>Total Latency</th><th>Catatan</th>
       </tr></thead>
       <tbody>${rows}</tbody>
