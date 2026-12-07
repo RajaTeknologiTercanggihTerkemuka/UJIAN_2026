@@ -97,7 +97,7 @@ def _resolve_model_display(model_version: str | None, runtime_backend: str | Non
     rb = (runtime_backend or 'onnxruntime').upper()
     rb_tag = 'ONNX' if 'ONNX' in rb else 'PyTorch'
     if mv == 'imsfd_facenet_v2_1' or 'v2_1' in mv:
-        return f'InceptionResNetV1 + ArcFace V2.1 ({rb_tag})', 'Model V2.1'
+        return f'InceptionResNetV1 + ArcFace (V2.1) ({rb_tag})', 'Model V2.1'
     if mv == 'imsfd_partial_ft_v1':
         return f'InceptionResNetV1_Partial_Fine-Tuning_IMSFD_(512-ArcFace)', 'Model V1'
     return f'{mv or "Unknown"} ({rb_tag})', f'Model {mv or "Aktif"}'

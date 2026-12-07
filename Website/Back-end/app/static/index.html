@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sistem Registrasi &amp; Verifikasi Wajah Anti-Joki Berbasis MLOps</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4">
+  <link rel="stylesheet" href="/static/styles.css?v=5">
 </head>
 <body data-theme="register">
   <div id="appShell" class="app-shell">
@@ -187,7 +187,7 @@
           <div class="card card-accent" style="margin-bottom:0">
             <div class="card-header">
               <div>
-                <h2 id="mlopsCardTitle">Integrasi MLflow, Evaluasi Model Aktif &amp; DVC</h2>
+                <h2 id="mlopsCardTitle">Integrasi MLflow, Evaluasi Model &amp; DVC</h2>
                 <p>Lineage model terlatih, evaluasi open-set, ambang batas terkalibrasi, dan dataset bersih.</p>
               </div>
               <span id="mlflowStatusBadge" class="badge badge-gray">MLflow: ...</span>
@@ -206,7 +206,7 @@
           <div class="card-header">
             <div>
               <h2>Peringatan Anti-Joki &amp; Presentation Attack (Alerts)</h2>
-              <p>Otomatis terisi saat sistem mendeteksi duplikasi wajah 1:N lintas NIM (Joki Tipe B), takeover NIM, atau spoofing.</p>
+              <p>Otomatis terisi saat sistem mendeteksi duplikasi wajah 1:N lintas NIM (Joki), takeover NIM, atau spoofing.</p>
             </div>
             <div class="inline-form">
               <select id="alertFilter" style="padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:0.84rem">
@@ -258,6 +258,6 @@
   </div>
 
   <canvas id="workCanvas" hidden></canvas>
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>
